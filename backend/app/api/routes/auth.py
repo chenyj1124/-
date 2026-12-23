@@ -1,0 +1,172 @@
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_user
+from app.core.config import get_settings
+from app.core.security import (
+    create_access_token,
+    generate_refresh_token,
+    hash_password,
+    hash_refresh_token,
+    new_id,
+    verify_password,
+)
+from app.db.session import get_db
+from app.models import RefreshToken, User
+from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserOut
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+COOKIE_NAME = "refresh_token"
+
+
+@router.post("/register", response_model=UserOut, status_code=201)
+async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
+    user = User(
+        username=body.username.strip(),
+        email=body.email.lower(),
+        password_hash=hash_password(body.password),
+    )
+    db.add(user)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        existing = await db.execute(
+            select(User).where(User.email == body.email.lower())
+        )
+        if existing.scalar_one_or_none() is not None:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "EMAIL_ALREADY_EXISTS", "message": "邮箱已被注册"},
+            )
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "USERNAME_ALREADY_EXISTS", "message": "用户名已被使用"},
+        )
+    await db.refresh(user)
+    return user
+
+
+@router.post("/login", response_model=TokenResponse)
+async def login(
+    body: LoginRequest, response: Response, db: AsyncSession = Depends(get_db)
+):
+    result = await db.execute(
+        select(User).where(User.email == body.email.lower())
+    )
+    user = result.scalar_one_or_none()
+    if user is None or not verify_password(body.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="邮箱或密码错误")
+
+    raw, token_hash, expires_at = generate_refresh_token()
+    db.add(
+        RefreshToken(
+            id=new_id(),
+            user_id=user.id,
+            token_hash=token_hash,
+            expires_at=expires_at,
+        )
+    )
+    await db.commit()
+
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=raw,
+        httponly=True,
+        samesite="lax",
+        secure=get_settings().cookie_secure,
+        max_age=60 * 60 * 24 * 7,
+        path="/api/auth",
+    )
+
+    access_token = create_access_token(user.id)
+    return TokenResponse(
+        access_token=access_token,
+        user=UserOut.model_validate(user),
+    )
+
+
+@router.post("/refresh", response_model=TokenResponse)
+async def refresh(
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    refresh_token: str | None = Cookie(default=None, alias=COOKIE_NAME),
+):
+    if refresh_token is None:
+        raise HTTPException(status_code=401, detail="未认证")
+
+    token_hash = hash_refresh_token(refresh_token)
+    result = await db.execute(
+        select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+    )
+    stored = result.scalar_one_or_none()
+
+    now = datetime.now(timezone.utc)
+    expires_at = stored.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if stored is None or stored.revoked_at is not None or expires_at <= now:
+        raise HTTPException(status_code=401, detail="未认证")
+
+    stored.revoked_at = now
+    user_result = await db.execute(select(User).where(User.id == stored.user_id))
+    user = user_result.scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=401, detail="未认证")
+
+    raw, new_token_hash, expires_at = generate_refresh_token()
+    db.add(
+        RefreshToken(
+            id=new_id(),
+            user_id=user.id,
+            token_hash=new_token_hash,
+            expires_at=expires_at,
+        )
+    )
+    await db.commit()
+
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=raw,
+        httponly=True,
+        samesite="lax",
+        secure=get_settings().cookie_secure,
+        max_age=60 * 60 * 24 * 7,
+        path="/api/auth",
+    )
+
+    access_token = create_access_token(user.id)
+    return TokenResponse(
+        access_token=access_token,
+        user=UserOut.model_validate(user),
+    )
+
+
+@router.post("/logout", status_code=204)
+async def logout(
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    refresh_token: str | None = Cookie(default=None, alias=COOKIE_NAME),
+):
+    if refresh_token is not None:
+        token_hash = hash_refresh_token(refresh_token)
+        result = await db.execute(
+            select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+        )
+        stored = result.scalar_one_or_none()
+        if stored is not None:
+            stored.revoked_at = datetime.now(timezone.utc)
+            await db.commit()
+
+    response.delete_cookie(COOKIE_NAME, path="/api/auth")
+    return Response(status_code=204)
+
+
+@router.get("/me", response_model=UserOut)
+async def me(user: User = Depends(get_current_user)):
+    return user
