@@ -88,9 +88,19 @@ test.describe("DeepSeek 聊天端到端流程", () => {
     await page.getByPlaceholder(/输入消息/).fill("今天有什么新闻");
     await page.getByRole("button", { name: "发送" }).click();
 
-    // 开启联网搜索后流程正常完成：先出现 search 阶段，再正常产出回答。
-    // （mock 搜索无来源，不显示“联网来源”块，但回答内容正常渲染）
-    await expect(assistantContent(page)).toContainText("DeepSeek");
+    // 有来源时展示编号来源并可核验；空结果时必须显式披露不确定性。
+    // 兼容两种后端配置：mock（空结果）与真实 bing（有来源）。
+    await expect(page.locator(".search-notice, .source-index").first()).toBeVisible({
+      timeout: 15000,
+    });
+    const notice = page.locator(".search-notice");
+    if ((await notice.count()) > 0) {
+      await expect(notice).toContainText("未检索到");
+      await expect(assistantContent(page)).toContainText("未经外部资料核验");
+    } else {
+      await expect(page.locator(".source-index").first()).toHaveText("[1]");
+      await expect(assistantContent(page)).toContainText("[1]");
+    }
   });
 
   test("重命名与删除会话", async ({ page }) => {

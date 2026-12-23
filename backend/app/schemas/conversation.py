@@ -35,5 +35,7 @@ class MessageOut(BaseModel):
     model_id: Optional[str] = None
     status: str
     sources: Optional[list] = None
+    search_status: Optional[str] = None
+    search_notice: Optional[str] = None
     error_code: Optional[str] = None
     created_at: datetime

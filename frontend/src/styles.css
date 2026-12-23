@@ -330,6 +330,34 @@ body {
   text-decoration: underline;
 }
 
+.source-index {
+  color: #4d6bfe;
+  font-weight: 600;
+}
+
+.source-snippet {
+  color: #888;
+  font-size: 12px;
+}
+
+.search-notice {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #fff8e6;
+  border: 1px solid #f0d998;
+  color: #8a6100;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.search-notice-error {
+  background: #fff1f0;
+  border-color: #f5c2c0;
+  color: #a8071a;
+}
+
 /* Message status */
 .message-status {
   font-size: 12px;

@@ -43,12 +43,22 @@ function MessageItem({ message }: { message: Message }) {
         </div>
       )}
 
+      {message.search_notice && (
+        <div
+          className={`search-notice ${message.search_status === "failed" ? "search-notice-error" : ""}`}
+          role="status"
+        >
+          ⚠ {message.search_notice}
+        </div>
+      )}
+
       {message.sources && message.sources.length > 0 && (
         <div className="sources-block">
-          <span className="sources-title">联网来源</span>
+          <span className="sources-title">联网来源（与正文 [编号] 对应）</span>
           <ul className="sources-list">
             {message.sources.map((source, i) => (
               <li key={i}>
+                <span className="source-index">[{i + 1}]</span>{" "}
                 <a
                   href={source.url}
                   target="_blank"
@@ -56,6 +66,9 @@ function MessageItem({ message }: { message: Message }) {
                 >
                   {source.title}
                 </a>
+                {source.snippet && (
+                  <span className="source-snippet"> — {source.snippet}</span>
+                )}
               </li>
             ))}
           </ul>
