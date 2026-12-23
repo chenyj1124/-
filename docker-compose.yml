@@ -1,0 +1,62 @@
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-deepseek_chat}
+      MYSQL_USER: ${MYSQL_USER:-deepseek}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-deepseek}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-root}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: production
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY 必须设置}
+      DATABASE_URL: mysql+asyncmy://${MYSQL_USER:-deepseek}:${MYSQL_PASSWORD:-deepseek}@mysql:3306/${MYSQL_DATABASE:-deepseek_chat}
+      FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-http://localhost}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+      REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      MODEL_FLASH_UPSTREAM: ${MODEL_FLASH_UPSTREAM:-}
+      MODEL_V4_PRO_UPSTREAM: ${MODEL_V4_PRO_UPSTREAM:-}
+      MODEL_DEEPSEEK_CHAT_UPSTREAM: ${MODEL_DEEPSEEK_CHAT_UPSTREAM:-deepseek-chat}
+      MODEL_DEEPSEEK_REASONER_UPSTREAM: ${MODEL_DEEPSEEK_REASONER_UPSTREAM:-deepseek-reasoner}
+      SEARCH_PROVIDER: ${SEARCH_PROVIDER:-}
+      SEARCH_API_KEY: ${SEARCH_API_KEY:-}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+
+volumes:
+  mysql_data:

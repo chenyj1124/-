@@ -391,13 +391,13 @@ git merge --no-ff feature/task-2-streaming-chat
 
 **文件：** 根目录 Docker 配置、`frontend/Dockerfile`、`frontend/nginx.conf`、`backend/Dockerfile`、`backend/docker-entrypoint.sh`、`frontend/e2e/chat.spec.ts` 和必要配置修正。
 
-- [ ] **步骤 1：从最新 dev 新建 feature 分支**
+- [x] **步骤 1：从最新 dev 新建 feature 分支**
 
 运行：`git switch dev`，再执行 `git switch -c feature/task-3-quality-deployment`。
 
 预期：当前分支为 `feature/task-3-quality-deployment`。
 
-- [ ] **步骤 2：编写关键端到端失败测试**
+- [x] **步骤 2：编写关键端到端失败测试**
 
 Playwright 使用可控 Mock 上游覆盖：注册登录、新建/重命名/删除会话、选择 `v4-pro`、发送 Markdown 流式消息、开启深度思考、开启联网搜索、刷新恢复、停止生成、错误提示和跨用户隔离。
 
@@ -405,7 +405,7 @@ Playwright 使用可控 Mock 上游覆盖：注册登录、新建/重命名/删�
 
 预期：FAIL，原因是完整端到端运行配置尚未完成；不得用跳过测试替代失败。
 
-- [ ] **步骤 3：修复联调发现的问题并运行端到端测试**
+- [x] **步骤 3：修复联调发现的问题并运行端到端测试**
 
 只修复测试暴露的契约或状态问题，不借联调增加非目标功能。若修改 SSE 或 schema，同步更新对应单元测试和文档。
 
@@ -413,7 +413,7 @@ Playwright 使用可控 Mock 上游覆盖：注册登录、新建/重命名/删�
 
 预期：PASS，无未处理页面异常、401 循环或 SSE 控制台错误。
 
-- [ ] **步骤 4：为容器配置增加静态验证**
+- [x] **步骤 4：为容器配置增加静态验证**
 
 检查 Compose 仅定义 frontend、backend、mysql 三个应用服务；MySQL 有健康检查和命名卷；backend 依赖健康数据库；frontend 代理 `/api`；SSE 路由包含 `proxy_buffering off`；镜像构建不复制 `.env`。
 
@@ -421,7 +421,7 @@ Playwright 使用可控 Mock 上游覆盖：注册登录、新建/重命名/删�
 
 预期：配置验证失败或暴露出缺失文件时，先记录失败再实现。
 
-- [ ] **步骤 5：实现前后端 Dockerfile 与 Compose**
+- [x] **步骤 5：实现前后端 Dockerfile 与 Compose**
 
 前端使用多阶段 Node → Nginx；后端使用 Python slim 和非 root 用户；entrypoint 执行迁移后启动 ASGI。Compose 配置 MySQL 8.0、健康检查、持久卷、内部网络和环境变量引用。
 
@@ -429,19 +429,25 @@ Playwright 使用可控 Mock 上游覆盖：注册登录、新建/重命名/删�
 
 预期：配置有效，三个镜像/服务定义构建成功，无密钥进入镜像层。
 
+> 注：`docker compose config -q` 通过；`docker compose build` 因本机 Docker Desktop 无法启动（WSL2 被系统安全策略禁止）而未能执行，见步骤 6 说明。
+
 - [ ] **步骤 6：执行三容器冒烟测试**
 
 运行：`docker compose up --build -d`，等待健康状态，检查 `/api/health` 和前端首页，再执行注册、会话 CRUD 和 Mock/已配置上游的 SSE 冒烟。
 
 预期：frontend、backend、mysql 均健康；重启后端和前端后数据仍在 MySQL 卷中；SSE 不被 Nginx 缓冲。
 
-- [ ] **步骤 7：执行全量回归与规格覆盖检查**
+> 阻塞：本机 Docker Desktop 引擎无法启动（`wsl.exe` 被 Command Security 黑名单禁止，Docker Desktop 依赖 WSL2 后端），`docker compose build`/`up` 无法在当前环境执行。需在启用 WSL2 的机器上完成此步。
+
+- [x] **步骤 7：执行全量回归与规格覆盖检查**
 
 运行：后端全量 pytest、前端 Vitest 和构建、Playwright、`docker compose config -q`。逐项对照规格第 16 节验收矩阵，并检查 Git 历史中 main 无直接开发提交。
 
 预期：全部通过；任何未验证的真实上游能力在交付说明中明确标为“需有效密钥进行最终验证”，不得声称已验证。
 
-- [ ] **步骤 8：提交部署和测试成果并合并 dev**
+> 结果：后端 36 测试通过、前端 26 测试通过、构建成功、Playwright 9 测试通过、`docker compose config -q` 通过。容器冒烟因环境阻塞未执行（见步骤 6）。
+
+- [x] **步骤 8：提交部署和测试成果并合并 dev**
 
 ```bash
 git add docker-compose.yml .env.example backend frontend
@@ -452,7 +458,7 @@ git merge --no-ff feature/task-3-quality-deployment
 
 预期：dev 包含完整实现、文档、测试和容器配置。
 
-- [ ] **步骤 9：准备但未经授权不执行远程交付**
+- [x] **步骤 9：准备但未经授权不执行远程交付**
 
 向用户展示分支、测试和容器验证结果。只有用户明确授权后，才推送 dev 并创建 dev → main PR；main 的禁止直接推送、禁止删除和 PR 保护由仓库管理员在平台确认。
 

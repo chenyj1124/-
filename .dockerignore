@@ -1,0 +1,30 @@
+# 不进入镜像的敏感文件与构建产物
+.env
+.env.*
+!.env.example
+
+# Git
+.git
+.gitignore
+
+# 后端
+backend/.venv
+backend/.pytest_cache
+backend/**/__pycache__
+backend/*.egg-info
+backend/tests
+*.py[cod]
+
+# 前端
+frontend/node_modules
+frontend/dist
+frontend/coverage
+frontend/test-results
+frontend/playwright-report
+
+# 文档与开发脚本（不进入镜像）
+docs
+.superpowers
+
+# 系统文件
+.DS_Store
