@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     login_max_attempts: int = 5
     login_window_seconds: int = 300
+    login_rate_limit_backend: str = "memory"  # memory | mysql
 
     # 模型与搜索配置（真实上游 ID / 密钥来自环境变量）
     deepseek_api_key: str = ""
@@ -52,6 +53,27 @@ class Settings(BaseSettings):
         if len(self.secret_key) < 32 or any(m in lowered for m in weak_markers):
             raise ValueError(
                 "SECRET_KEY must be a strong random value (>=32 chars, no placeholders) outside development"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def require_secure_cookie_for_https(self):
+        if self.environment == "development":
+            return self
+        if (
+            any(origin.startswith("https://") for origin in self.origins)
+            and not self.cookie_secure
+        ):
+            raise ValueError(
+                "COOKIE_SECURE=true is required when FRONTEND_ORIGINS contains https://"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_rate_limit_backend(self):
+        if self.login_rate_limit_backend not in ("memory", "mysql"):
+            raise ValueError(
+                "LOGIN_RATE_LIMIT_BACKEND must be 'memory' or 'mysql'"
             )
         return self
 
