@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { logout, me } from "../../api/auth";
@@ -6,36 +6,83 @@ import {
   createConversation,
   deleteConversation,
   listConversations,
+  listMessages,
   renameConversation,
 } from "../../api/conversations";
-import type { Conversation, User } from "../../types";
+import { listModels } from "../../api/models";
+import type { Conversation, Message, ModelInfo, User } from "../../types";
+import Composer from "./Composer";
 import ConversationSidebar from "./ConversationSidebar";
+import MessageList from "./MessageList";
+import ModelSelector from "./ModelSelector";
+import { useStreamingChat } from "./useStreamingChat";
 
 export default function ChatPage() {
   const navigate = useNavigate();
   const [user, setUser] = useState<User | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [selectedModel, setSelectedModel] = useState("flash");
+  const [deepThinking, setDeepThinking] = useState(false);
+  const [webSearch, setWebSearch] = useState(false);
   const [loading, setLoading] = useState(true);
+
+  const onChangeMessages = useCallback((updater: (prev: Message[]) => Message[]) => {
+    setMessages(updater);
+  }, []);
+
+  const { send, stop, streaming } = useStreamingChat(
+    activeId ?? "",
+    messages,
+    onChangeMessages,
+  );
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([me(), listConversations()]).then(([currentUser, list]) => {
-      if (cancelled) return;
-      setUser(currentUser);
-      setConversations(list);
-      if (list.length > 0) setActiveId(list[0].id);
-      setLoading(false);
-    });
+    Promise.all([me(), listConversations(), listModels()]).then(
+      ([currentUser, list, modelList]) => {
+        if (cancelled) return;
+        setUser(currentUser);
+        setConversations(list);
+        setModels(modelList);
+        if (list.length > 0) {
+          setActiveId(list[0].id);
+          setSelectedModel(list[0].model_id);
+        }
+        setLoading(false);
+      },
+    );
     return () => {
       cancelled = true;
     };
   }, []);
 
+  // 切换会话时加载历史消息
+  useEffect(() => {
+    if (!activeId) {
+      setMessages([]);
+      return;
+    }
+    let cancelled = false;
+    listMessages(activeId).then((history) => {
+      if (cancelled) return;
+      setMessages(history);
+      const conv = conversations.find((c) => c.id === activeId);
+      if (conv) setSelectedModel(conv.model_id);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId]);
+
   async function handleNew() {
     const created = await createConversation();
     setConversations((prev) => [created, ...prev]);
     setActiveId(created.id);
+    setMessages([]);
   }
 
   async function handleRename(id: string, title: string) {
@@ -50,6 +97,7 @@ export default function ChatPage() {
     setConversations((prev) => prev.filter((c) => c.id !== id));
     if (activeId === id) {
       setActiveId(null);
+      setMessages([]);
     }
   }
 
@@ -58,9 +106,20 @@ export default function ChatPage() {
     navigate("/login");
   }
 
+  function handleSend(content: string) {
+    if (!activeId) return;
+    send(content, {
+      modelId: selectedModel,
+      deepThinking,
+      webSearch,
+    });
+  }
+
   if (loading) {
     return <div className="loading">加载中…</div>;
   }
+
+  const currentModel = models.find((m) => m.id === selectedModel) ?? null;
 
   return (
     <div className="chat-layout">
@@ -79,18 +138,36 @@ export default function ChatPage() {
             {conversations.find((c) => c.id === activeId)?.title ?? "新会话"}
           </span>
           <div className="chat-header-actions">
+            <ModelSelector
+              models={models}
+              selectedId={selectedModel}
+              onSelect={setSelectedModel}
+            />
             <span className="chat-user">{user?.username}</span>
             <button onClick={handleLogout}>退出</button>
           </div>
         </header>
 
         <div className="chat-body">
-          <p className="chat-placeholder">
-            {activeId
-              ? "会话已就绪，对话能力将在后续任务中启用"
-              : "点击左侧「新建会话」开始"}
-          </p>
+          {activeId ? (
+            <MessageList messages={messages} />
+          ) : (
+            <p className="chat-placeholder">点击左侧「新建会话」开始</p>
+          )}
         </div>
+
+        {activeId && (
+          <Composer
+            streaming={streaming}
+            model={currentModel}
+            deepThinking={deepThinking}
+            webSearch={webSearch}
+            onDeepThinkingChange={setDeepThinking}
+            onWebSearchChange={setWebSearch}
+            onSend={handleSend}
+            onStop={stop}
+          />
+        )}
       </main>
     </div>
   );

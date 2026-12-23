@@ -34,8 +34,9 @@ export interface Source {
 
 export interface ModelInfo {
   id: string;
-  name: string;
+  display_name: string;
   supports_reasoning: boolean;
+  upstream_id: string;
   available: boolean;
 }
 
@@ -43,3 +44,20 @@ export interface ApiError {
   code: string;
   message: string;
 }
+
+export interface ChatRequest {
+  content: string;
+  model_id: string;
+  deep_thinking: boolean;
+  web_search: boolean;
+}
+
+export type ChatStreamEvent =
+  | { type: "ready"; conversation_id: string; user_message_id: string; assistant_message_id: string; model_id: string }
+  | { type: "search_started" }
+  | { type: "search_result"; sources: Source[] }
+  | { type: "reasoning_delta"; delta: string }
+  | { type: "content_delta"; delta: string }
+  | { type: "done"; message_id: string }
+  | { type: "error"; code: string; message: string; retryable: boolean }
+  | { type: "protocol_error"; code: string; message: string };
