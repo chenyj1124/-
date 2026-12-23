@@ -143,6 +143,70 @@ def test_assess_evidence_flags_conflicting_years():
     assert "冲突" in notice or "不一致" in notice
 
 
+def test_assess_evidence_flags_stale_date_snapshot():
+    """复现「今天几月几日」：日历工具页 + 过期日期快照不应判为证据充分。"""
+    from datetime import datetime
+
+    result = SearchResult(
+        query="今天几月几日",
+        sources=[
+            SearchSource(
+                "【今天是农历几月几日】今天是什么日子",
+                "https://wannianli.tianqi.com/today",
+                "1 天前 · 天气网万年历频道（wannianli.tianqi.com）为您提供今天是几月几日星期几新历日期、农历日期查询。",
+            ),
+            SearchSource(
+                "今天是几月几日？今天日期、星期几与常见格式",
+                "https://gettodaysdate.com/zh-hans/",
+                "2 天之前 · 今天的日期 2026年12月22日星期二 今天是 2026年12月22日星期二。",
+            ),
+        ],
+    )
+    status, notice = assess_evidence(result, now=datetime(2026, 12, 23, 12, 0, 0))
+    assert status == "weak"
+    assert "过期" in notice or "快照" in notice
+    assert "系统时间基准" in notice
+
+
+def test_assess_evidence_flags_entry_only_tool_pages():
+    result = SearchResult(
+        query="今天几月几日",
+        sources=[
+            SearchSource("今天几号", "https://a.com", "欢迎来到今天几号！为您提供日期查询服务。"),
+            SearchSource("农历查询", "https://b.com", "乾坤网为广大网友提供的在线农历阴历查询服务，可快速查到今天什么日子。"),
+        ],
+    )
+    status, notice = assess_evidence(result)
+    assert status == "weak"
+    assert "查询工具入口" in notice
+
+
+def test_assess_evidence_keeps_ok_for_fresh_concrete_sources():
+    from datetime import datetime
+
+    result = SearchResult(
+        query="DeepSeek 定价",
+        sources=[
+            SearchSource("来源1", "https://a.com", "2026年8月13日 DeepSeek-V4-Pro 输入 3 元，输出 6 元，缓存命中 0.025 元。"),
+            SearchSource("来源2", "https://b.com", "2026年12月1日 最新定价为输入 3 元、输出 6 元，详情见官方文档。"),
+        ],
+    )
+    assert assess_evidence(result, now=datetime(2026, 12, 23, 12, 0, 0)) == ("ok", "")
+
+
+def test_assess_evidence_conflict_takes_precedence_over_stale():
+    result = SearchResult(
+        query="最新模型",
+        sources=[
+            SearchSource("来源A", "https://a.com", "1 天前 · 2024年 最新模型为 DeepSeek-V3。"),
+            SearchSource("来源B", "https://b.com", "1 天前 · 2026年 最新模型为 DeepSeek-V4-Pro。"),
+        ],
+    )
+    status, notice = assess_evidence(result)
+    assert status == "conflict"
+    assert "冲突" in notice or "不一致" in notice
+
+
 class _FakeClient:
     def __init__(self, handler):
         self._handler = handler

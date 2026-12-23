@@ -229,3 +229,71 @@ def test_grounding_prompt_requires_answering_question_not_copying_sources():
     assert "必须直接回应用户提出的问题" in prompt
     assert "不得整段照抄资料列表" in prompt
     assert "资料未提供具体数据/结论" in prompt
+
+
+def test_grounding_prompt_injects_server_time_baseline():
+    from datetime import datetime
+
+    now = datetime(2026, 12, 23, 12, 14, 58)
+    prompt = build_grounding_prompt("今天几月几日", [], "ok", "", now=now)
+    assert "【系统时间基准" in prompt
+    assert "当前 UTC：2026-12-23 12:14:58" in prompt
+    assert "当前北京时间（UTC+8）：2026-12-23 20:14:58 星期三" in prompt
+    assert "不属于外部检索资料" in prompt
+    # 原有事实性约束不能被削弱
+    assert "仅依据【联网检索资料】" in prompt
+    assert "不得编造" in prompt
+
+
+def test_grounding_prompt_allows_system_time_for_date_questions():
+    prompt = build_grounding_prompt("今天几月几日", [], "ok", "")
+    assert "必须直接依据该基准给出结论并注明「依据系统时间」" in prompt
+    assert "不得因外部资料缺失、过期或互相矛盾而回答「无法确认」" in prompt
+    assert "若其中声称的「今天」与基准不一致" in prompt
+
+
+def test_current_time_baseline_handles_aware_datetime():
+    from datetime import datetime, timedelta, timezone
+
+    from app.services.chat_service import current_time_baseline
+
+    aware = datetime(2026, 12, 23, 20, 14, 58, tzinfo=timezone(timedelta(hours=8)))
+    baseline = current_time_baseline(aware)
+    assert "当前 UTC：2026-12-23 12:14:58" in baseline
+    assert "2026-12-23 20:14:58 星期三" in baseline
+
+
+@pytest.mark.asyncio
+async def test_stream_injects_time_baseline_into_system_prompt(monkeypatch):
+    import app.api.routes.chat as chat_module
+    from httpx import ASGITransport, AsyncClient
+    from app.main import app as real_app
+
+    client_model = _CapturingModelClient([ProviderDelta(kind="content", text="今天是 2026年12月23日")])
+    search = _StaticSearchProvider(
+        SearchResult(
+            query="今天几月几日",
+            sources=[SearchSource("日期查询", "https://example.com/today", "为您提供今天几月几日查询服务。")],
+        )
+    )
+    monkeypatch.setattr(
+        chat_module,
+        "get_chat_service",
+        lambda: ChatService(model_client=client_model, search_provider=search),
+    )
+    async with AsyncClient(transport=ASGITransport(app=real_app), base_url="http://test") as client:
+        token = await _register_and_login(client, "baseline_user", "baseline@example.com")
+        conv_id = await _create_conv(client, token)
+        async with client.stream(
+            "POST",
+            f"/api/conversations/{conv_id}/messages/stream",
+            json={"content": "今天几月几日", "model_id": "flash", "web_search": True},
+            headers=_auth(token),
+        ) as resp:
+            async for _ in resp.aiter_lines():
+                pass
+
+    system_msgs = [m for m in client_model.calls[0]["messages"] if m["role"] == "system"]
+    assert len(system_msgs) == 1
+    assert "【系统时间基准" in system_msgs[0]["content"]
+    assert "依据系统时间" in system_msgs[0]["content"]

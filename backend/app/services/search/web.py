@@ -10,6 +10,7 @@
 
 import html
 import re
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 import httpx
@@ -34,6 +35,17 @@ _SNIPPET_RE = re.compile(r"<p[^>]*>(.*?)</p>", re.S)
 _TAG_RE = re.compile(r"<[^>]+>")
 _YEAR_RE = re.compile(r"(?<!\d)(20\d{2})\s*年")
 _TIME_WORDS = ("最新", "目前", "当前", "现在", "今年")
+_CN_TZ = timezone(timedelta(hours=8))
+
+# Bing 摘要前缀的相对抓取时间，如 "1 天前 ·"、"2 天之前 ·"
+_RELATIVE_AGE_RE = re.compile(r"(?<!\d)(\d+)\s*(天|小时|分钟)\s*(?:之?前|以前)")
+# 页面自称「今天」但给出的是一个固定日期（日历站的快照页）
+_CLAIMED_TODAY_RE = re.compile(
+    r"今天的日期\s*(20\d{2})年(\d{1,2})月(\d{1,2})日"
+    r"|今天是\s*(20\d{2})年(\d{1,2})月(\d{1,2})日"
+)
+# 仅提供查询入口/导航而没有具体结论的工具页特征
+_ENTRY_MARKERS = ("为您提供", "欢迎来到", "查询服务", "在线查询", "频道（", "频道(")
 
 # 口语化提问中的虚词与泛时间词：Bing 中文检索常被“今天”等词带偏到日历/历史页面，
 # 检索前剥离这些词、只保留主题关键词，可显著提升结果相关性。
@@ -147,14 +159,62 @@ class BingHtmlProvider:
         )
 
 
-def assess_evidence(result: SearchResult) -> tuple[str, str]:
+def _relative_age_days(snippet: str) -> float:
+    """解析摘要前缀的相对抓取时间，无标记时视为新鲜（0）。"""
+    match = _RELATIVE_AGE_RE.search(snippet[:40])
+    if not match:
+        return 0.0
+    amount, unit = int(match.group(1)), match.group(2)
+    if unit == "天":
+        return float(amount)
+    if unit == "小时":
+        return amount / 24
+    return amount / 1440
+
+
+def _claimed_today_is_stale(snippet: str, today: date) -> bool:
+    """页面自称「今天」却给出与当前日期不符的日期，说明是过期快照。"""
+    match = _CLAIMED_TODAY_RE.search(snippet)
+    if not match:
+        return False
+    year, month, day = (
+        (match.group(1), match.group(2), match.group(3))
+        if match.group(1)
+        else (match.group(4), match.group(5), match.group(6))
+    )
+    try:
+        claimed = date(int(year), int(month), int(day))
+    except ValueError:
+        return False
+    return claimed != today
+
+
+def _is_low_quality_source(source: SearchSource, today: date) -> bool:
+    """识别「过期快照页」与「只提供查询入口的工具页」。
+
+    这类来源看似相关（标题含问题关键词），却无法为时效性问题提供
+    可核验的具体结论，不应被当作充分证据。
+    """
+    text = f"{source.title} {source.snippet}"
+    if _relative_age_days(source.snippet) >= 1:
+        return True
+    if _claimed_today_is_stale(source.snippet, today):
+        return True
+    return any(marker in text for marker in _ENTRY_MARKERS)
+
+
+def assess_evidence(
+    result: SearchResult, now: Optional[datetime] = None
+) -> tuple[str, str]:
     """基于检索结果给出确定性证据状态与不确定性提示。
 
     返回 (status, notice)：
     - empty：未检索到任何来源
     - conflict：多个来源对“最新/当前”给出不同年份，存在冲突风险
-    - weak：仅 1 条来源或摘要过短，证据不足
+    - weak：仅 1 条来源、摘要过短，或来源均为过期快照/查询工具入口
     - ok：有足够可交叉核验的来源
+
+    now 为测试注入点（naive UTC 或带时区 datetime）。
     """
     sources = result.sources
     if result.empty or not sources:
@@ -172,6 +232,21 @@ def assess_evidence(result: SearchResult) -> tuple[str, str]:
         return (
             "conflict",
             "检索来源对时效信息存在不一致，回答已标注冲突，请以官方页面为准并交叉核验。",
+        )
+
+    current = now if now is not None else datetime.now(timezone.utc)
+    today = (
+        current.astimezone(_CN_TZ)
+        if current.tzinfo is not None
+        else current + timedelta(hours=8)
+    ).date()
+    low_quality = sum(1 for s in sources if _is_low_quality_source(s, today))
+    if low_quality == len(sources):
+        return (
+            "weak",
+            "检索来源多为查询工具入口或明显早于当前日期的页面快照，"
+            "未提供可核验的具体结论或可能已过期；"
+            "时效性信息请以【系统时间基准】与官方页面为准，并点击来源链接核验。",
         )
 
     avg_len = sum(len(s.snippet) for s in sources) / len(sources)

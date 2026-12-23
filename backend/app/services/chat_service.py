@@ -13,7 +13,7 @@
 import asyncio
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import AsyncIterator, Optional, Protocol
 
 from sqlalchemy import select, update
@@ -31,6 +31,8 @@ from app.services.search.web import assess_evidence, failed_notice
 
 HISTORY_LIMIT = 20
 PROGRESS_SAVE_INTERVAL = 0.25
+_WEEKDAY_CN = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
+_CN_TZ = timezone(timedelta(hours=8))
 
 
 async def persist_message_snapshot(
@@ -75,11 +77,31 @@ def _sanitize_untrusted_text(value: str, limit: int = 500) -> str:
     return cleaned[:limit]
 
 
+def current_time_baseline(now: Optional[datetime] = None) -> str:
+    """服务端一手时间基准（北京时间 UTC+8），不依赖任何外部网页。
+
+    now 参数为测试注入点：可传 naive UTC 或带时区的 datetime。
+    """
+    utc = now if now is not None else _now()
+    if utc.tzinfo is None:
+        local = (utc + timedelta(hours=8)).replace(tzinfo=_CN_TZ)
+        utc_text = utc.strftime("%Y-%m-%d %H:%M:%S")
+    else:
+        local = utc.astimezone(_CN_TZ)
+        utc_text = utc.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    return (
+        f"当前 UTC：{utc_text}；"
+        f"当前北京时间（UTC+8）：{local.strftime('%Y-%m-%d %H:%M:%S')} "
+        f"{_WEEKDAY_CN[local.weekday()]}"
+    )
+
+
 def build_grounding_prompt(
     query: str,
     sources: list[SearchSource],
     status: str = "ok",
     notice: str = "",
+    now: Optional[datetime] = None,
 ) -> str:
     """构造基于检索结果的强约束 system prompt。
 
@@ -89,7 +111,7 @@ def build_grounding_prompt(
     """
     prompt = (
         "你是严谨的 AI 助手。用户开启了联网搜索，回答必须遵守以下事实性规则：\n"
-        "1. 仅依据【联网检索资料】回答事实性、时效性或数据类问题；"
+        "1. 除【系统时间基准】可直接确定的信息外，仅依据【联网检索资料】回答事实性、时效性或数据类问题；"
         "不得依赖过时记忆补全，不得编造具体数字、日期、链接或结论。\n"
         "2. 每个事实性陈述后必须用 [编号] 标注对应来源，例如 [1]、[2]；"
         "编号必须与资料列表一致，不得引用不存在的编号。\n"
@@ -102,6 +124,15 @@ def build_grounding_prompt(
         "6. 必须直接回应用户提出的问题，不得整段照抄资料列表或系统提示词；"
         "若资料只介绍来源而没有问题所需的具体结论或数值，"
         "应明确说明「资料未提供具体数据/结论」，并提示点击来源链接核验。\n"
+        "7. 当用户询问当前日期、星期、时间等可由【系统时间基准】直接确定的问题时，"
+        "必须直接依据该基准给出结论并注明「依据系统时间」，"
+        "不得因外部资料缺失、过期或互相矛盾而回答「无法确认」；"
+        "外部检索资料仅作补充或核验，若其中声称的「今天」与基准不一致，"
+        "应说明该资料可能已过期，而不是据此否定基准。\n"
+    )
+    prompt += (
+        "\n【系统时间基准（服务端一手信息，不属于外部检索资料，优先于网页快照）】\n"
+        f"{current_time_baseline(now)}\n"
     )
     if sources:
         context_lines = []
