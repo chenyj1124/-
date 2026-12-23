@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { BrandMark, PlusIcon } from "../../components/BrandMark";
 import type { Conversation } from "../../types";
 
 interface ConversationSidebarProps {
@@ -37,8 +38,13 @@ export default function ConversationSidebar({
   return (
     <aside className="sidebar">
       <div className="sidebar-header">
-        <span className="sidebar-brand">DeepSeek</span>
+        <span className="sidebar-brand">
+          <BrandMark className="sidebar-mark" />
+          DeepSeek
+          <span className="preview-badge">预览版</span>
+        </span>
         <button className="new-conversation" onClick={onNew}>
+          <PlusIcon className="icon" />
           + 新建会话
         </button>
       </div>

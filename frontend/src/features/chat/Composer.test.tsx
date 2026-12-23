@@ -27,10 +27,14 @@ function renderComposer(
     <Composer
       streaming={false}
       model={model}
+      models={[model]}
+      selectedModel={model.id}
       deepThinking={false}
       webSearch={false}
       onDeepThinkingChange={onDeepThinkingChange}
       onWebSearchChange={vi.fn()}
+      onModelChange={vi.fn()}
+      onNew={vi.fn()}
       onSend={vi.fn()}
       onStop={vi.fn()}
     />,

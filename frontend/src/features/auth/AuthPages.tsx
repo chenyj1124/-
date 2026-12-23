@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
+import { BrandMark } from "../../components/BrandMark";
 import { login, register } from "../../api/auth";
 
 interface AuthPagesProps {
@@ -49,6 +50,11 @@ export default function AuthPages({ mode }: AuthPagesProps) {
   return (
     <div className="auth-page">
       <form className="auth-form" onSubmit={onSubmit}>
+        <div className="auth-brand">
+          <BrandMark className="welcome-mark" />
+          <span>探索未至之境</span>
+          <span className="preview-badge">预览版</span>
+        </div>
         <h1>{title}</h1>
 
         {isRegister && (

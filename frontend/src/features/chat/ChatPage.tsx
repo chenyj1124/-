@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
+import {
+  BrandMark,
+  ChevronDownIcon,
+  FolderIcon,
+  SparkIcon,
+} from "../../components/BrandMark";
 import { consumePendingConversation, logout, me } from "../../api/auth";
 import {
   createConversation,
@@ -14,7 +20,6 @@ import type { Conversation, Message, ModelInfo, User } from "../../types";
 import Composer from "./Composer";
 import ConversationSidebar from "./ConversationSidebar";
 import MessageList from "./MessageList";
-import ModelSelector from "./ModelSelector";
 import { useStreamingChat } from "./useStreamingChat";
 
 function activeStorageKey(userId: number) {
@@ -43,6 +48,7 @@ export default function ChatPage() {
   const [messagesError, setMessagesError] = useState<string | null>(null);
   const [messagesReloadKey, setMessagesReloadKey] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
 
   const onChangeMessages = useCallback((updater: (prev: Message[]) => Message[]) => {
     setMessages(updater);
@@ -223,8 +229,10 @@ export default function ChatPage() {
 
   const currentModel = models.find((m) => m.id === selectedModel) ?? null;
 
+  const isWelcome = Boolean(activeId) && messages.length === 0 && !messagesError;
+
   return (
-    <div className="chat-layout">
+    <div className={`chat-layout ${sidebarOpen ? "" : "sidebar-collapsed"}`}>
       <ConversationSidebar
         conversations={conversations}
         activeId={activeId}
@@ -236,17 +244,23 @@ export default function ChatPage() {
 
       <main className="chat-main">
         <header className="chat-header">
-          <span className="chat-title">
-            {conversations.find((c) => c.id === activeId)?.title ?? "新会话"}
-          </span>
+          <div className="chat-header-left">
+            <button
+              type="button"
+              className="header-icon-button"
+              aria-label={sidebarOpen ? "收起侧栏" : "展开侧栏"}
+              title={sidebarOpen ? "收起侧栏" : "展开侧栏"}
+              onClick={() => setSidebarOpen((v) => !v)}
+            >
+              <BrandMark className="header-mark" />
+            </button>
+            <span className="chat-title">
+              {conversations.find((c) => c.id === activeId)?.title ?? "新会话"}
+            </span>
+          </div>
           <div className="chat-header-actions">
-            <ModelSelector
-              models={models}
-              selectedId={selectedModel}
-              onSelect={setSelectedModel}
-            />
             <span className="chat-user">{user?.username}</span>
-            <button onClick={handleLogout}>退出</button>
+            <button className="header-logout" onClick={handleLogout}>退出</button>
           </div>
         </header>
 
@@ -257,7 +271,32 @@ export default function ChatPage() {
           </div>
         )}
 
-        <div className="chat-body">
+        <div className={`chat-body ${isWelcome ? "chat-body-welcome" : ""}`}>
+          {isWelcome && (
+            <div className="welcome-hero">
+              <div className="welcome-brand">
+                <BrandMark className="welcome-mark" />
+                <h1>探索未至之境</h1>
+                <span className="preview-badge">预览版</span>
+              </div>
+              <div className="welcome-chips">
+                <span className="workspace-chip">
+                  <FolderIcon className="chip-icon" />
+                  默认工作区
+                  <ChevronDownIcon className="chip-chevron" />
+                </span>
+                <button
+                  type="button"
+                  className={`mode-chip ${deepThinking ? "active" : ""}`}
+                  onClick={() => setDeepThinking((v) => !v)}
+                >
+                  <SparkIcon className="chip-icon" />
+                  {deepThinking ? "深度思考模式" : "标准模式"}
+                  <ChevronDownIcon className="chip-chevron" />
+                </button>
+              </div>
+            </div>
+          )}
           {messagesError ? (
             <div className="error-banner" role="alert">
               <span>消息加载失败：{messagesError}</span>
@@ -279,10 +318,14 @@ export default function ChatPage() {
           <Composer
             streaming={streaming}
             model={currentModel}
+            models={models}
+            selectedModel={selectedModel}
             deepThinking={deepThinking}
             webSearch={webSearch}
             onDeepThinkingChange={setDeepThinking}
             onWebSearchChange={setWebSearch}
+            onModelChange={setSelectedModel}
+            onNew={handleNew}
             onSend={handleSend}
             onStop={stop}
           />
