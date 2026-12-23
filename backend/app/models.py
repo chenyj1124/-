@@ -73,6 +73,8 @@ class Message(Base):
     model_id: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="completed")
     sources: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    search_status: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    search_notice: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     error_code: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         MySQLDateTime(fsp=6), default=_utcnow, nullable=False

@@ -22,6 +22,8 @@ export interface Message {
   model_id: string | null;
   status: "streaming" | "completed" | "stopped" | "failed";
   sources: Source[] | null;
+  search_status?: string | null;
+  search_notice?: string | null;
   error_code: string | null;
   created_at: string;
 }
@@ -55,7 +57,8 @@ export interface ChatRequest {
 export type ChatStreamEvent =
   | { type: "ready"; conversation_id: string; user_message_id: string; assistant_message_id: string; model_id: string }
   | { type: "search_started" }
-  | { type: "search_result"; sources: Source[] }
+  | { type: "search_result"; sources: Source[]; status?: string; notice?: string }
+  | { type: "search_failed"; code: string; message: string; notice: string }
   | { type: "reasoning_delta"; delta: string }
   | { type: "content_delta"; delta: string }
   | { type: "done"; message_id: string }

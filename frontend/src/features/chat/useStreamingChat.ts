@@ -109,6 +109,8 @@ export function useStreamingChat(
         model_id: options.modelId,
         status: "completed",
         sources: null,
+        search_status: null,
+        search_notice: null,
         error_code: null,
         created_at: new Date().toISOString(),
       };
@@ -123,6 +125,8 @@ export function useStreamingChat(
         model_id: options.modelId,
         status: "streaming",
         sources: null,
+        search_status: null,
+        search_notice: null,
         error_code: null,
         created_at: new Date().toISOString(),
       };
@@ -160,7 +164,25 @@ export function useStreamingChat(
             onChange((prev) =>
               prev.map((m) =>
                 m.id === activeAssistantRef.current
-                  ? { ...m, sources: event.sources }
+                  ? {
+                      ...m,
+                      sources: event.sources,
+                      search_status: event.status ?? null,
+                      search_notice: event.notice ?? null,
+                    }
+                  : m,
+              ),
+            );
+            break;
+          case "search_failed":
+            onChange((prev) =>
+              prev.map((m) =>
+                m.id === activeAssistantRef.current
+                  ? {
+                      ...m,
+                      search_status: "failed",
+                      search_notice: event.notice,
+                    }
                   : m,
               ),
             );

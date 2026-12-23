@@ -32,7 +32,7 @@
 | SSE 流式对话 | 后端逐段推送，前端增量渲染；事件顺序 `ready → search_started → search_result → reasoning_delta → content_delta → done/error` |
 | Markdown 流式渲染 | 标题、列表、表格、链接、引用、代码块；禁用原始 HTML，防 XSS |
 | 深度思考 | 展示模型接口实际返回的推理内容；模型不支持时开关禁用并提示 |
-| 联网搜索 | 展示搜索状态、来源标题与可访问链接；结果上限 5 条，URL 白名单（仅 http/https） |
+| 联网搜索 | 真实 Bing/Tavily 检索；展示搜索状态、编号来源标题与可访问链接；结果上限 5 条，URL 白名单（仅 http/https）；空结果/证据不足/冲突/失败时明确披露不确定性 |
 | 模型切换 | `Flash`、`V4 Pro`、`DeepSeek Chat`、`DeepSeek Reasoner` 四个逻辑入口；实际上游 ID 与可用性由后端环境变量配置 |
 | 持久化 | 会话与消息落 MySQL，刷新后恢复 |
 
@@ -190,7 +190,17 @@ npm run dev        # http://localhost:5173，代理 /api 到 8000
 | `DATABASE_URL` | MySQL 连接串 |
 | `DEEPSEEK_API_KEY` | 上游模型密钥（留空则模型不可用） |
 | `MODEL_FLASH_UPSTREAM` 等 | 各逻辑模型对应的实际上游 ID |
-| `SEARCH_PROVIDER` | 联网搜索提供方（空=未配置，`mock`=空结果占位） |
+| `SEARCH_PROVIDER` | 联网搜索提供方：`bing`（真实检索，无需密钥，默认）／`tavily`（需 `SEARCH_API_KEY`）／`mock`（空结果占位，仅联调）／留空（未配置） |
+| `SEARCH_API_KEY` / `SEARCH_BASE_URL` / `SEARCH_TIMEOUT_SECONDS` | Tavily 密钥、可选自定义端点与搜索超时 |
+
+### 事实性与不确定性机制
+
+开启联网搜索后，后端始终向模型注入基于检索结果的强约束提示（不会在空结果时退化为纯记忆回答）：
+
+- **有来源**：要求仅依据检索资料回答事实性与时效性问题，每条事实陈述按 `[1]`…`[n]` 标注来源编号；前端来源卡片带对应编号、标题链接与摘要，可逐条核验。
+- **空结果 / 证据不足 / 来源冲突**：`assess_evidence` 给出确定性状态（`empty` / `weak` / `conflict`），前端展示黄色核验提示条，模型被要求在回答开头披露不确定性，禁止编造具体数字、日期或结论。
+- **搜索超时或上游异常**：发出 `search_failed` 事件并展示红色提示条，降级为明确标注「未经联网验证」的回答，不静默声称已联网；仅当搜索服务未配置时返回 `SEARCH_NOT_CONFIGURED` 错误。
+- **真实模型生成**：上述约束通过 system prompt 注入，最终回答质量取决于配置的上游模型；未配置 `DEEPSEEK_API_KEY` 时本地 Mock 上游仅用于演示协议与界面，不代表真实模型能力。
 
 ### Docker 部署
 
@@ -321,8 +331,8 @@ E2E 依赖本地 MySQL 运行（自动创建 `deepseek_chat_e2e` 库并迁移）
 
 | 套件 | 数量 | 结果 |
 | --- | --- | --- |
-| 后端 pytest | 36 | ✅ 全部通过 |
-| 前端 Vitest | 26 | ✅ 全部通过 |
+| 后端 pytest | 50 | ✅ 全部通过 |
+| 前端 Vitest | 29 | ✅ 全部通过 |
 | 前端构建 | — | ✅ 成功 |
 | Playwright E2E | 9 | ✅ 全部通过 |
 | `docker compose config -q` | — | ✅ 通过 |

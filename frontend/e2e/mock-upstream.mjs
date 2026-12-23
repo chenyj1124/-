@@ -17,10 +17,10 @@ const FLOW = {
     reasoning: ["用户想知道", "深度思考的答案。"],
     content: ["经过思考，", "答案是 **42**。"],
   },
-  // 联网搜索场景：仅返回普通内容（搜索来源由后端 mock provider 提供）
-  search: {
+  // 空结果或搜索失败：明确披露不确定性，不伪造事实
+  uncertain: {
     reasoning: [],
-    content: ["已根据联网", "资料回答。"],
+    content: ["未检索到可核验的联网来源，", "回答未经外部资料核验，可能过时，请谨慎判断。"],
   },
 };
 
@@ -28,8 +28,37 @@ function sseLine(obj) {
   return `data: ${JSON.stringify(obj)}\n\n`;
 }
 
-function buildStream(mode) {
-  const flow = FLOW[mode] || FLOW.markdown;
+// 模拟遵循 grounding prompt 的模型：仅复述 system prompt 中的检索资料并按编号引用，
+// 不编造资料之外的事实。真实生成能力由配置的 DeepSeek 模型提供。
+function buildGroundedContent(systemText) {
+  const marker = "\n【联网检索资料】\n";
+  const start = systemText.lastIndexOf(marker);
+  const section =
+    start === -1
+      ? ""
+      : systemText
+          .slice(start + marker.length)
+          .split("【检索状态提示】")[0] || "";
+  const entries = [...section.matchAll(/\[(\d+)\]\s+([^\n]+)\n([^\n]*)/g)].map((m) => ({
+    n: m[1],
+    title: m[2].trim(),
+    snippet: m[3].trim(),
+  }));
+  if (entries.length === 0) return FLOW.uncertain.content;
+
+  const parts = [`根据联网检索到的 ${entries.length} 条可核验来源：\n\n`];
+  for (const e of entries.slice(0, 3)) {
+    parts.push(`- ${e.title}：${e.snippet.slice(0, 120)} [${e.n}]\n`);
+  }
+  parts.push("\n以上结论均来自所列来源，请点击来源链接核验原文。");
+  return parts;
+}
+
+function buildStream(mode, options = {}) {
+  const flow =
+    mode === "search"
+      ? { reasoning: options.reasoning || [], content: buildGroundedContent(options.systemText) }
+      : FLOW[mode] || FLOW.markdown;
   const chunks = [];
   const ts = Date.now();
   for (const text of flow.reasoning) {
@@ -76,11 +105,19 @@ const server = http.createServer((req, res) => {
   req.on("data", (c) => (body += c));
   req.on("end", () => {
     let mode = "markdown";
+    let systemText = "";
+    let withReasoning = false;
     try {
       const parsed = JSON.parse(body || "{}");
       const model = parsed.model || "";
-      if (model.includes("reasoner") || model.includes("v4-pro")) mode = "reasoning";
-      else if (parsed.messages && parsed.messages.some((m) => m.role === "system")) mode = "search";
+      systemText = (parsed.messages || [])
+        .filter((m) => m.role === "system")
+        .map((m) => m.content || "")
+        .join("\n");
+      withReasoning = model.includes("reasoner") || model.includes("v4-pro");
+      if (systemText.includes("检索状态提示")) mode = "uncertain";
+      else if (systemText.includes("联网检索资料")) mode = "search";
+      else if (withReasoning) mode = "reasoning";
     } catch {
       // ignore
     }
@@ -91,7 +128,10 @@ const server = http.createServer((req, res) => {
       Connection: "keep-alive",
     });
 
-    const chunks = buildStream(mode);
+    const chunks = buildStream(mode, {
+      systemText,
+      reasoning: mode === "search" && withReasoning ? FLOW.reasoning.reasoning : [],
+    });
     let i = 0;
     const timer = setInterval(() => {
       if (i < chunks.length) {
