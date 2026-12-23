@@ -19,7 +19,7 @@ from tests.test_grounding import _FakeSearchNone
 
 
 class _OkModel:
-    async def stream(self, upstream_id, messages, max_tokens):
+    async def stream(self, upstream_id, messages, max_tokens, deep_thinking=False):
         return make_stream([ProviderDelta(kind="content", text="ok")])
 
 

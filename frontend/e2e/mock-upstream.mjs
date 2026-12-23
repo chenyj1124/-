@@ -114,7 +114,10 @@ const server = http.createServer((req, res) => {
         .filter((m) => m.role === "system")
         .map((m) => m.content || "")
         .join("\n");
-      withReasoning = model.includes("reasoner") || model.includes("v4-pro");
+      withReasoning =
+        parsed.thinking?.type === "enabled" ||
+        model.includes("reasoner") ||
+        model.includes("v4-pro");
       if (systemText.includes("检索状态提示")) mode = "uncertain";
       else if (systemText.includes("联网检索资料")) mode = "search";
       else if (withReasoning) mode = "reasoning";

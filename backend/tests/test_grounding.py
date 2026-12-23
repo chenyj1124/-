@@ -20,7 +20,7 @@ class _CapturingModelClient:
         self._deltas = deltas
         self.calls: list[dict] = []
 
-    async def stream(self, upstream_id, messages, max_tokens):
+    async def stream(self, upstream_id, messages, max_tokens, deep_thinking=False):
         self.calls.append({"upstream_id": upstream_id, "messages": messages})
         from tests.test_chat_stream import make_stream
         return make_stream(self._deltas)

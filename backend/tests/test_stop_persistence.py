@@ -27,7 +27,7 @@ class _TrackingSlowModel:
     def __init__(self):
         self.cancelled = asyncio.Event()
 
-    async def stream(self, upstream_id, messages, max_tokens):
+    async def stream(self, upstream_id, messages, max_tokens, deep_thinking=False):
         stream = ProviderStream()
         stream.feed(_sse_bytes({"content": "已生成的部分"}))
 
@@ -127,7 +127,7 @@ async def test_client_disconnect_persists_partial_content_as_stopped(monkeypatch
 
 
 class _FailAfterPartialModel:
-    async def stream(self, upstream_id, messages, max_tokens):
+    async def stream(self, upstream_id, messages, max_tokens, deep_thinking=False):
         stream = ProviderStream()
         stream.feed(_sse_bytes({"content": "前半段"}))
         stream.fail(ProviderError("UPSTREAM_TIMEOUT", "模型服务响应超时"))

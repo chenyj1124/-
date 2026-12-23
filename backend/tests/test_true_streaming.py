@@ -95,3 +95,41 @@ async def test_model_client_maps_rate_limit_before_streaming():
     with pytest.raises(ProviderError) as exc:
         await client.stream("mock-chat", [{"role": "user", "content": "hi"}], 100)
     assert exc.value.code == "UPSTREAM_RATE_LIMITED"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "upstream_id,deep_thinking,expected",
+    [
+        ("mock-flash", True, {"type": "enabled"}),
+        ("mock-flash", False, None),
+        ("deepseek-reasoner", True, None),
+    ],
+)
+async def test_model_client_forwards_deep_thinking_to_upstream(
+    upstream_id, deep_thinking, expected
+):
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=_SlowByteStream([(b"data: [DONE]\n\n", 0.0)]),
+        )
+
+    provider = DeepSeekProvider(api_key="test-key", base_url="http://upstream.test")
+    client = HttpModelClient(
+        provider, timeout=5, transport=httpx.MockTransport(handler)
+    )
+    stream = await client.stream(
+        upstream_id,
+        [{"role": "user", "content": "hi"}],
+        100,
+        deep_thinking=deep_thinking,
+    )
+    async for _ in stream:
+        pass
+
+    assert captured["payload"].get("thinking") == expected

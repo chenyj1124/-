@@ -57,6 +57,22 @@ test.describe("DeepSeek 聊天端到端流程", () => {
     await expect(page.locator(".assistant-message code")).toContainText("print('hello')");
   });
 
+  test("默认 Flash 模型支持深度思考", async ({ page }) => {
+    await registerAndLogin(page);
+
+    await expect(page.getByLabel("选择模型")).toHaveValue("flash");
+    const checkbox = page.getByRole("checkbox", { name: /深度思考/ });
+    await expect(checkbox).toBeEnabled();
+    await expect(page.getByText("（当前模型不支持）")).toHaveCount(0);
+    await checkbox.check();
+
+    await page.getByPlaceholder(/输入消息/).fill("请深度思考后回答");
+    await page.getByRole("button", { name: "发送" }).click();
+
+    await expect(page.getByText("展开思考")).toBeVisible();
+    await expect(assistantContent(page)).toContainText("答案是");
+  });
+
   test("选择 v4-pro 模型并开启深度思考", async ({ page }) => {
     await registerAndLogin(page);
 

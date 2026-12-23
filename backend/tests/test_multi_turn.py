@@ -26,7 +26,7 @@ class _CapturingModel:
         self.reply = reply
         self.calls: list[dict] = []
 
-    async def stream(self, upstream_id, messages, max_tokens):
+    async def stream(self, upstream_id, messages, max_tokens, deep_thinking=False):
         from tests.test_chat_stream import make_stream
         self.calls.append({"upstream_id": upstream_id, "messages": messages})
         return make_stream([ProviderDelta(kind="content", text=self.reply)])
@@ -94,7 +94,7 @@ async def test_failed_assistant_message_excluded_from_history(monkeypatch):
             super().__init__("正常回答")
             self.fail = True
 
-        async def stream(self, upstream_id, messages, max_tokens):
+        async def stream(self, upstream_id, messages, max_tokens, deep_thinking=False):
             from tests.test_chat_stream import make_stream
             self.calls.append({"upstream_id": upstream_id, "messages": messages})
             if self.fail:

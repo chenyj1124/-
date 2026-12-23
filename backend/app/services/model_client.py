@@ -19,7 +19,13 @@ class HttpModelClient:
         self._timeout = timeout
         self._transport = transport
 
-    async def stream(self, upstream_id: str, messages: list[dict], max_tokens: int) -> ProviderStream:
+    async def stream(
+        self,
+        upstream_id: str,
+        messages: list[dict],
+        max_tokens: int,
+        deep_thinking: bool = False,
+    ) -> ProviderStream:
         settings = get_settings()
         url = f"{self._provider.base_url.rstrip('/')}/chat/completions"
         payload = {
@@ -28,6 +34,9 @@ class HttpModelClient:
             "stream": True,
             "max_tokens": max_tokens,
         }
+        # 深度思考开关透传给支持 thinking 参数的上游；reasoner 默认始终思考，无需重复声明
+        if deep_thinking and "reasoner" not in upstream_id:
+            payload["thinking"] = {"type": "enabled"}
         headers = {
             "Authorization": f"Bearer {self._provider.api_key}",
             "Content-Type": "application/json",

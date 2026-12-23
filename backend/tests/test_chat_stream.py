@@ -113,7 +113,7 @@ class _FakeModelClient:
     def __init__(self, deltas: list[ProviderDelta]):
         self._deltas = deltas
 
-    async def stream(self, upstream_id, messages, max_tokens):
+    async def stream(self, upstream_id, messages, max_tokens, deep_thinking=False):
         return make_stream(self._deltas)
 
 
@@ -305,7 +305,7 @@ async def test_success_message_persisted_completely(monkeypatch):
 
 
 class _FailingModelClient:
-    async def stream(self, upstream_id, messages, max_tokens):
+    async def stream(self, upstream_id, messages, max_tokens, deep_thinking=False):
         from app.services.providers.deepseek import ProviderError
 
         raise ProviderError("UPSTREAM_TIMEOUT", "模型服务响应超时")

@@ -23,7 +23,7 @@ _LOGICAL_MODELS = [
     {
         "id": "flash",
         "display_name": "Flash",
-        "supports_reasoning": False,
+        "supports_reasoning": True,
         "upstream_env": "MODEL_FLASH_UPSTREAM",
     },
     {

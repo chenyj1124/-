@@ -132,6 +132,7 @@ class ModelClient(Protocol):
         upstream_id: str,
         messages: list[dict],
         max_tokens: int,
+        deep_thinking: bool = False,
     ) -> ProviderStream: ...
 
 
@@ -245,7 +246,10 @@ class ChatService:
 
         try:
             stream = await self._model_client.stream(
-                upstream_id=model.upstream_id, messages=messages, max_tokens=4096
+                upstream_id=model.upstream_id,
+                messages=messages,
+                max_tokens=4096,
+                deep_thinking=request.deep_thinking,
             )
         except ProviderError as exc:
             yield _error(exc.code, exc.message)
