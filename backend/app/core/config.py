@@ -27,9 +27,9 @@ class Settings(BaseSettings):
     deepseek_base_url: str = "https://api.deepseek.com"
     model_flash_upstream: str = ""
     model_v4_pro_upstream: str = ""
-    model_deepseek_chat_upstream: str = "deepseek-chat"
-    model_deepseek_reasoner_upstream: str = "deepseek-reasoner"
-    search_provider: str = ""  # 空表示未配置；可选值如 "tavily" / "mock"
+    model_deepseek_chat_upstream: str = "deepseek-flash"
+    model_deepseek_reasoner_upstream: str = "deepseek-v4-pro"
+    search_provider: str = ""  # 空表示未配置；可选值如 "bing" / "tavily" / "mock"
     search_api_key: str = ""
     search_base_url: str = ""
     search_timeout_seconds: float = 10.0

@@ -171,7 +171,8 @@ pip install -e ".[dev]"
 export DATABASE_URL="mysql+asyncmy://root:root@127.0.0.1:3306/deepseek_chat"
 python -m alembic -c alembic.ini upgrade head
 
-# 启动（需配置模型/搜索密钥，未配置时相关模型标记“未配置”）
+# 启动（从项目根目录加载 .env，避免 backend 工作目录读不到根 .env）
+cd .. && set -a && source .env && set +a && cd backend
 uvicorn app.main:app --reload --port 8000
 ```
 
@@ -190,8 +191,8 @@ npm run dev        # http://localhost:5173，代理 /api 到 8000
 | `SECRET_KEY` | JWT 签名密钥（非 development 环境强制 ≥32 位且不得含占位词） |
 | `LOGIN_MAX_ATTEMPTS` / `LOGIN_WINDOW_SECONDS` | 登录失败限流阈值与窗口（默认 5 次 / 300 秒，进程内计数） |
 | `DATABASE_URL` | MySQL 连接串 |
-| `DEEPSEEK_API_KEY` | 上游模型密钥（留空则模型不可用） |
-| `MODEL_FLASH_UPSTREAM` 等 | 各逻辑模型对应的实际上游 ID |
+| `DEEPSEEK_API_KEY` | 真实 DeepSeek 上游密钥（留空则模型不可用；切勿提交或公开分享） |
+| `MODEL_FLASH_UPSTREAM` 等 | 逻辑模型对应的实际上游 ID；当前真实 API 推荐映射：`flash`→`deepseek-flash`、`v4-pro`→`deepseek-v4-pro`、`deepseek-chat`→`deepseek-flash`、`deepseek-reasoner`→`deepseek-v4-pro`（旧别名 `deepseek-chat`/`deepseek-reasoner` 会被上游回退到 `deepseek-flash`） |
 | `SEARCH_PROVIDER` | 联网搜索提供方：`bing`（真实检索，无需密钥，默认）／`tavily`（需 `SEARCH_API_KEY`）／`mock`（空结果占位，仅联调）／留空（未配置） |
 | `SEARCH_API_KEY` / `SEARCH_BASE_URL` / `SEARCH_TIMEOUT_SECONDS` | Tavily 密钥、可选自定义端点与搜索超时 |
 
@@ -202,7 +203,7 @@ npm run dev        # http://localhost:5173，代理 /api 到 8000
 - **有来源**：要求仅依据检索资料回答事实性与时效性问题，每条事实陈述按 `[1]`…`[n]` 标注来源编号；前端来源卡片带对应编号、标题链接与摘要，可逐条核验。
 - **空结果 / 证据不足 / 来源冲突**：`assess_evidence` 给出确定性状态（`empty` / `weak` / `conflict`），前端展示黄色核验提示条，模型被要求在回答开头披露不确定性，禁止编造具体数字、日期或结论。
 - **搜索超时或上游异常**：发出 `search_failed` 事件并展示红色提示条，降级为明确标注「未经联网验证」的回答，不静默声称已联网；仅当搜索服务未配置时返回 `SEARCH_NOT_CONFIGURED` 错误。
-- **真实模型生成**：上述约束通过 system prompt 注入，最终回答质量取决于配置的上游模型；未配置 `DEEPSEEK_API_KEY` 时本地 Mock 上游仅用于演示协议与界面，不代表真实模型能力。
+- **真实模型生成**：上述约束通过 system prompt 注入，最终回答质量取决于配置的上游模型。配置真实 `DEEPSEEK_API_KEY` 后，模型会基于检索资料生成带 `[编号]` 引用的回答，并在资料不足或时效存疑时主动披露不确定性；未配置密钥时模型标记为「未配置」，E2E 测试使用的 Mock 上游仅用于联调，不代表真实模型能力。
 
 ### Docker 部署
 
