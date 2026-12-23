@@ -157,9 +157,13 @@ async def test_delete_conversation_cascades_messages():
 
 @pytest.mark.asyncio
 async def test_messages_are_returned_in_chronological_order():
+    from datetime import datetime, timedelta
+
     from app.db.session import AsyncSessionLocal
 
     from app.models import Message
+
+    base = datetime(2026, 1, 1, 0, 0, 0)
 
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
@@ -171,8 +175,24 @@ async def test_messages_are_returned_in_chronological_order():
         conv_id = created.json()["id"]
 
         async with AsyncSessionLocal() as db:
-            db.add(Message(conversation_id=conv_id, role="user", content="first", status="completed"))
-            db.add(Message(conversation_id=conv_id, role="assistant", content="second", status="completed"))
+            db.add(
+                Message(
+                    conversation_id=conv_id,
+                    role="user",
+                    content="first",
+                    status="completed",
+                    created_at=base,
+                )
+            )
+            db.add(
+                Message(
+                    conversation_id=conv_id,
+                    role="assistant",
+                    content="second",
+                    status="completed",
+                    created_at=base + timedelta(seconds=1),
+                )
+            )
             await db.commit()
 
         messages = await client.get(
