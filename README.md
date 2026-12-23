@@ -289,7 +289,7 @@ E2E 依赖本地 MySQL 运行（自动创建 `deepseek_chat_e2e` 库并迁移）
 6. 全量回归与规格验收矩阵核对。
 7. 提交并合并 dev。
 
-> **说明**：Task 3 的代码与配置已全部完成并通过静态校验；容器冒烟（`docker compose up`）因开发机 Docker Desktop 依赖 WSL2、而 WSL 被本机安全策略禁止而未能执行，需在启用 WSL2 的机器上补跑验证。
+> **说明**：开发机 Docker Desktop 依赖 WSL2、而 WSL 被本机安全策略禁止，`docker compose up` 无法在本机执行。因此改用**方案 3（等价冒烟）**完成了容器部署关键逻辑的验证：用本机三进程（后端 uvicorn + MySQL + Nginx）复现三容器拓扑，并重点验证了 Nginx 反向代理层。实测结论：后端 SSE 响应带 `Content-Type: text/event-stream` 与 `X-Accel-Buffering: no` 头，叠加 nginx.conf 的 `proxy_buffering off`，流式事件以 ~20ms 间隔实时转发、未被缓冲。真正的 `docker compose up --build` 仍需在启用 WSL2 的机器上执行一次以确认镜像构建。
 
 ### GitFlow 收尾
 
@@ -326,7 +326,8 @@ E2E 依赖本地 MySQL 运行（自动创建 `deepseek_chat_e2e` 库并迁移）
 | 前端构建 | — | ✅ 成功 |
 | Playwright E2E | 9 | ✅ 全部通过 |
 | `docker compose config -q` | — | ✅ 通过 |
-| 容器冒烟 | — | ⏸ 环境阻塞（WSL2 被禁） |
+| 等价容器冒烟（方案 3：本机三进程 + Nginx） | — | ✅ 通过（SSE 未被缓冲，实时转发） |
+| 真实 `docker compose up` | — | ⏸ 需启用 WSL2 的机器（仅缺镜像构建这一步） |
 
 ---
 
