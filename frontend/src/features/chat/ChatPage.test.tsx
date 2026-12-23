@@ -73,12 +73,14 @@ function setup(pending: authApi.PendingLoginConversation | null) {
   vi.mocked(conversationsApi.listMessages).mockResolvedValue([]);
   vi.mocked(modelsApi.listModels).mockResolvedValue(MODELS);
   const send = vi.fn();
+  const retry = vi.fn();
   vi.mocked(useStreamingChat).mockReturnValue({
     send,
     stop: vi.fn(),
+    retry,
     streaming: false,
   });
-  return { send };
+  return { send, retry };
 }
 
 function renderChatPage() {
@@ -118,6 +120,11 @@ describe("ChatPage 登录后会话管理", () => {
       expect.anything(),
       expect.anything(),
     );
+    // 发送后当前会话置顶，与后端最近活动排序一致
+    const sidebarTitles = Array.from(
+      document.querySelectorAll(".conversation-title"),
+    ).map((el) => el.textContent);
+    expect(sidebarTitles[0]).toBe("新会话");
   });
 
   test("刷新恢复时沿用用户当前选中的会话，不新建会话", async () => {
@@ -147,5 +154,95 @@ describe("ChatPage 登录后会话管理", () => {
       );
     });
     expect(conversationsApi.createConversation).not.toHaveBeenCalled();
+  });
+
+  test("初始化加载失败展示错误并可重试恢复", async () => {
+    setup({ id: FRESH.id, source: "login" });
+    vi.mocked(authApi.me).mockRejectedValueOnce(new Error("网络不可用"));
+    const user = userEvent.setup();
+    renderChatPage();
+
+    expect(await screen.findByText("加载失败：网络不可用")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "重试" }));
+
+    await waitFor(() => {
+      expect(document.querySelector(".chat-title")).toHaveTextContent("新会话");
+    });
+    expect(screen.queryByText("加载失败：网络不可用")).not.toBeInTheDocument();
+  });
+
+  test("历史消息加载失败展示错误并可重试", async () => {
+    setup({ id: FRESH.id, source: "login" });
+    vi.mocked(conversationsApi.listMessages).mockRejectedValueOnce(
+      new Error("消息接口异常"),
+    );
+    const user = userEvent.setup();
+    renderChatPage();
+
+    expect(await screen.findByText("消息加载失败：消息接口异常")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "重试" }));
+
+    await waitFor(() => {
+      expect(screen.queryByText(/消息加载失败/)).not.toBeInTheDocument();
+    });
+  });
+
+  test("新建、重命名、删除失败展示错误提示", async () => {
+    setup({ id: FRESH.id, source: "login" });
+    vi.mocked(conversationsApi.createConversation).mockRejectedValueOnce(
+      new Error("创建失败"),
+    );
+    vi.mocked(conversationsApi.renameConversation).mockRejectedValueOnce(
+      new Error("重命名失败"),
+    );
+    vi.mocked(conversationsApi.deleteConversation).mockRejectedValueOnce(
+      new Error("删除失败"),
+    );
+    const user = userEvent.setup();
+    renderChatPage();
+    await waitFor(() => {
+      expect(document.querySelector(".chat-title")).toHaveTextContent("新会话");
+    });
+
+    await user.click(screen.getByRole("button", { name: "+ 新建会话" }));
+    expect(await screen.findByText("创建失败")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "关闭" }));
+
+    await user.click(screen.getAllByRole("button", { name: "重命名" })[0]);
+    const input = document.querySelector(".rename-input") as HTMLInputElement;
+    await user.clear(input);
+    await user.type(input, "新标题{Enter}");
+    expect(await screen.findByText("重命名失败")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "关闭" }));
+
+    await user.click(screen.getAllByRole("button", { name: "删除" })[0]);
+    await user.click(screen.getByRole("button", { name: "确认删除" }));
+    expect(await screen.findByText("删除失败")).toBeInTheDocument();
+  });
+
+  test("失败消息提供重试入口", async () => {
+    const { retry } = setup({ id: FRESH.id, source: "login" });
+    vi.mocked(conversationsApi.listMessages).mockResolvedValueOnce([
+      {
+        id: "a-failed",
+        conversation_id: FRESH.id,
+        role: "assistant",
+        content: "",
+        reasoning_content: null,
+        model_id: "flash",
+        status: "failed",
+        sources: null,
+        search_status: null,
+        search_notice: null,
+        error_code: "NETWORK_ERROR",
+        created_at: "2026-12-23T01:00:00Z",
+      },
+    ]);
+    const user = userEvent.setup();
+    renderChatPage();
+
+    const retryButton = await screen.findByRole("button", { name: "重试" });
+    await user.click(retryButton);
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 });

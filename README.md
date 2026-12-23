@@ -27,9 +27,10 @@
 
 | 模块 | 说明 |
 | --- | --- |
-| 登录注册 | 注册、登录、退出、JWT Access Token + HttpOnly Refresh Cookie（轮换与撤销）、受保护路由 |
-| 会话管理 | 每次成功登录自动创建并默认切换到一个全新空白会话（失败登录不创建、同一次登录不重复创建）；刷新令牌复用该会话，历史会话保留可手动访问；会话列表、新建、删除、重命名；跨用户访问一律 404 隔离 |
-| SSE 流式对话 | 后端逐段推送，前端增量渲染；事件顺序 `ready → search_started → search_result → reasoning_delta → content_delta → done/error` |
+| 登录注册 | 注册、登录、退出、JWT Access Token + HttpOnly Refresh Cookie（轮换与撤销）、受保护路由；密码最少 10 位，登录失败按来源 IP + 邮箱滑动窗口限流（默认 5 次/5 分钟，超限返回 429 + Retry-After）；前端 401 自动刷新令牌并重试原请求 |
+| 会话管理 | 每次成功登录自动创建并默认切换到一个全新空白会话（失败登录不创建、同一次登录不重复创建）；刷新令牌复用该会话，历史会话保留可手动访问；会话列表、新建、删除、重命名；标题空白与未知模型被拒绝；跨用户访问一律 404 隔离；最近发消息的会话置顶，空白会话按创建时间倒序 |
+| SSE 流式对话 | 后端从上游逐块读取并实时转发（队列驱动，收到响应头即开始产出，不整段缓冲），前端增量渲染；事件顺序 `ready → search_started → search_result → reasoning_delta → content_delta → done/error`；多字节 UTF-8 跨分块增量解码；多轮对话携带同会话历史上下文（最近 20 条有效消息） |
+| 停止与失败恢复 | 用户停止或客户端断连时用独立会话保存已生成内容并标记 `stopped`；上游中途失败保留已生成内容并标记 `failed` + 错误码；前端网络/HTTP 错误标记 `failed` 而非 `stopped`，失败消息提供重试按钮；初始化/历史加载/会话操作失败均有错误提示与重试入口 |
 | Markdown 流式渲染 | 标题、列表、表格、链接、引用、代码块；禁用原始 HTML，防 XSS |
 | 深度思考 | 展示模型接口实际返回的推理内容；模型不支持时开关禁用并提示 |
 | 联网搜索 | 真实 Bing/Tavily 检索；展示搜索状态、编号来源标题与可访问链接；结果上限 5 条，URL 白名单（仅 http/https）；空结果/证据不足/冲突/失败时明确披露不确定性 |
@@ -186,7 +187,8 @@ npm run dev        # http://localhost:5173，代理 /api 到 8000
 
 | 键 | 说明 |
 | --- | --- |
-| `SECRET_KEY` | JWT 签名密钥（生产必填强随机值） |
+| `SECRET_KEY` | JWT 签名密钥（非 development 环境强制 ≥32 位且不得含占位词） |
+| `LOGIN_MAX_ATTEMPTS` / `LOGIN_WINDOW_SECONDS` | 登录失败限流阈值与窗口（默认 5 次 / 300 秒，进程内计数） |
 | `DATABASE_URL` | MySQL 连接串 |
 | `DEEPSEEK_API_KEY` | 上游模型密钥（留空则模型不可用） |
 | `MODEL_FLASH_UPSTREAM` 等 | 各逻辑模型对应的实际上游 ID |
@@ -214,10 +216,14 @@ docker compose up --build -d
 ```
 
 - 前端：`http://localhost`（Nginx）
-- 后端健康检查：`http://localhost:8000/api/health`
+- 健康检查：`http://localhost/api/health`（经前端 Nginx 代理）
+- MySQL 与后端仅容器网络内可达，不向宿主机发布 3306/8000 端口
 - MySQL：命名卷 `mysql_data` 持久化，重启数据不丢
 
-> 容器启动时后端 `docker-entrypoint.sh` 会等待 MySQL 健康后自动执行 Alembic 迁移。
+> - 容器启动时后端 `docker-entrypoint.sh` 会等待 MySQL 健康后自动执行 Alembic 迁移。
+> - 启动前必须在 `.env` 填写强随机 `SECRET_KEY`、`MYSQL_ROOT_PASSWORD`、`MYSQL_PASSWORD`；缺失或占位值会被 Compose 与后端配置校验拒绝。
+> - 本地 `.env` 不应提交；当前仓库中 `.env` 已被 `.gitignore` 忽略。
+> - 登录限流为单进程内存实现，多副本部署时需替换为 Redis 等共享存储。
 
 ---
 
@@ -225,19 +231,19 @@ docker compose up --build -d
 
 ```bash
 # 后端单元/集成测试
-cd backend && pytest -q                     # 36 用例
+cd backend && pytest -q                     # 86 用例
 
 # 前端单元测试
-cd frontend && npm test -- --run           # 26 用例
+cd frontend && npm test -- --run           # 43 用例
 
 # 前端构建
 cd frontend && npm run build
 
 # 端到端测试（自动拉起 mock 上游 + 后端 + 前端）
-cd frontend && npm run test:e2e            # 9 用例
+cd frontend && npm run test:e2e            # 11 用例
 ```
 
-E2E 依赖本地 MySQL 运行（自动创建 `deepseek_chat_e2e` 库并迁移），通过 Mock 上游覆盖注册登录、会话 CRUD、模型切换、Markdown 流式、深度思考、联网搜索、刷新恢复、停止生成、错误提示与跨用户隔离。
+E2E 依赖本地 MySQL 运行（自动创建 `deepseek_chat_e2e` 库并迁移），通过 Mock 上游（按字节切分含多字节 UTF-8 跨块场景）覆盖注册登录、会话 CRUD、模型切换、Markdown 流式、深度思考、联网搜索、刷新恢复、停止生成、错误提示与跨用户隔离。
 
 ---
 
@@ -299,7 +305,7 @@ E2E 依赖本地 MySQL 运行（自动创建 `deepseek_chat_e2e` 库并迁移）
 6. 全量回归与规格验收矩阵核对。
 7. 提交并合并 dev。
 
-> **说明**：开发机 Docker Desktop 依赖 WSL2、而 WSL 被本机安全策略禁止，`docker compose up` 无法在本机执行。因此改用**方案 3（等价冒烟）**完成了容器部署关键逻辑的验证：用本机三进程（后端 uvicorn + MySQL + Nginx）复现三容器拓扑，并重点验证了 Nginx 反向代理层。实测结论：后端 SSE 响应带 `Content-Type: text/event-stream` 与 `X-Accel-Buffering: no` 头，叠加 nginx.conf 的 `proxy_buffering off`，流式事件以 ~20ms 间隔实时转发、未被缓冲。真正的 `docker compose up --build` 仍需在启用 WSL2 的机器上执行一次以确认镜像构建。
+> **说明**：开发机 Docker Desktop 依赖 WSL2、而 WSL 被本机安全策略禁止，`docker compose up` 无法在本机执行。因此改用**方案 3（等价冒烟）**完成了容器部署关键逻辑的验证：用本机三进程（后端 uvicorn + MySQL + Nginx）复现三容器拓扑，并重点验证了 Nginx 反向代理层。实测结论：后端 SSE 响应带 `Content-Type: text/event-stream` 与 `X-Accel-Buffering: no` 头，叠加 nginx.conf 的 `proxy_buffering off`，流式事件逐段实时转发、未被缓冲。真正的 `docker compose up --build` 仍需在启用 WSL2 的机器上执行一次以确认镜像构建。
 
 ### GitFlow 收尾
 
@@ -331,10 +337,10 @@ E2E 依赖本地 MySQL 运行（自动创建 `deepseek_chat_e2e` 库并迁移）
 
 | 套件 | 数量 | 结果 |
 | --- | --- | --- |
-| 后端 pytest | 50 | ✅ 全部通过 |
-| 前端 Vitest | 29 | ✅ 全部通过 |
+| 后端 pytest | 86 | ✅ 全部通过 |
+| 前端 Vitest | 43 | ✅ 全部通过 |
 | 前端构建 | — | ✅ 成功 |
-| Playwright E2E | 9 | ✅ 全部通过 |
+| Playwright E2E | 11 | ✅ 全部通过 |
 | `docker compose config -q` | — | ✅ 通过 |
 | 等价容器冒烟（方案 3：本机三进程 + Nginx） | — | ✅ 通过（SSE 未被缓冲，实时转发） |
 | 真实 `docker compose up` | — | ⏸ 需启用 WSL2 的机器（仅缺镜像构建这一步） |

@@ -3,19 +3,15 @@ services:
     image: mysql:8.0
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD 必须设置为强随机值}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-deepseek_chat}
       MYSQL_USER: ${MYSQL_USER:-deepseek}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-deepseek}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD 必须设置为强随机值}
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
-    ports:
-      - "3306:3306"
-    volumes:
-      - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-root}"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD:?}"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -29,7 +25,7 @@ services:
     environment:
       ENVIRONMENT: production
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY 必须设置}
-      DATABASE_URL: mysql+asyncmy://${MYSQL_USER:-deepseek}:${MYSQL_PASSWORD:-deepseek}@mysql:3306/${MYSQL_DATABASE:-deepseek_chat}
+      DATABASE_URL: mysql+asyncmy://${MYSQL_USER:-deepseek}:${MYSQL_PASSWORD:?MYSQL_PASSWORD 必须设置}@mysql:3306/${MYSQL_DATABASE:-deepseek_chat}
       FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-http://localhost}
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
       REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
@@ -47,8 +43,6 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
-    ports:
-      - "8000:8000"
 
   frontend:
     build:

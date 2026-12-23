@@ -81,7 +81,7 @@ export default function AuthPages({ mode }: AuthPagesProps) {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
-            minLength={8}
+            minLength={isRegister ? 10 : undefined}
           />
         </label>
 

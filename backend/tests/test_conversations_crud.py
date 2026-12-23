@@ -203,3 +203,51 @@ async def test_messages_are_returned_in_chronological_order():
     assert messages.status_code == 200
     contents = [m["content"] for m in messages.json()]
     assert contents == ["first", "second"]
+
+
+@pytest.mark.asyncio
+async def test_rename_rejects_blank_title_and_keeps_original():
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        token = await _register_and_login(client, "blank_title", "blank_title@example.com")
+        created = await client.post(
+            "/api/conversations", json={"title": "原标题"}, headers=_auth(token)
+        )
+        conv_id = created.json()["id"]
+
+        rejected = await client.patch(
+            f"/api/conversations/{conv_id}",
+            json={"title": "    "},
+            headers=_auth(token),
+        )
+        listed = await client.get("/api/conversations", headers=_auth(token))
+
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"]["code"] == "INVALID_TITLE"
+    current = next(c for c in listed.json() if c["id"] == conv_id)
+    assert current["title"] == "原标题"
+
+
+@pytest.mark.asyncio
+async def test_update_rejects_unknown_model_id():
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        token = await _register_and_login(client, "bad_model", "bad_model@example.com")
+        created = await client.post(
+            "/api/conversations", json={}, headers=_auth(token)
+        )
+        conv_id = created.json()["id"]
+
+        rejected = await client.patch(
+            f"/api/conversations/{conv_id}",
+            json={"model_id": "no-such-model"},
+            headers=_auth(token),
+        )
+        listed = await client.get("/api/conversations", headers=_auth(token))
+
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"]["code"] == "MODEL_NOT_FOUND"
+    current = next(c for c in listed.json() if c["id"] == conv_id)
+    assert current["model_id"] == "flash"

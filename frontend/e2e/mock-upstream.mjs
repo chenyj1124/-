@@ -132,16 +132,44 @@ const server = http.createServer((req, res) => {
       systemText,
       reasoning: mode === "search" && withReasoning ? FLOW.reasoning.reasoning : [],
     });
+    // 按字节随意切分，故意制造多字节 UTF-8 字符跨网络分块的情况，
+    // 用于验证后端增量解码与真流式转发，而不是整帧缓冲。
+    const fragments = [];
+    for (const chunk of chunks) {
+      const buf = Buffer.from(chunk, "utf8");
+      if (buf.length <= 8) {
+        fragments.push(buf);
+        continue;
+      }
+      // 找到第一个多字节 UTF-8 字符的字节中间位置，确保跨分块切分
+      let multibyteCut = -1;
+      for (let b = 0; b < buf.length; b += 1) {
+        if (buf[b] >= 0xc0) {
+          multibyteCut = Math.min(b + 1, buf.length - 1);
+          break;
+        }
+      }
+      const candidates = [3, Math.floor(buf.length / 2), multibyteCut, buf.length]
+        .filter((n) => n > 0 && n <= buf.length)
+        .sort((a, b) => a - b);
+      let prev = 0;
+      for (const cut of candidates) {
+        if (cut > prev) {
+          fragments.push(buf.subarray(prev, cut));
+          prev = cut;
+        }
+      }
+    }
     let i = 0;
     const timer = setInterval(() => {
-      if (i < chunks.length) {
-        res.write(chunks[i]);
+      if (i < fragments.length) {
+        res.write(fragments[i]);
         i += 1;
       } else {
         clearInterval(timer);
         res.end();
       }
-    }, 20);
+    }, 12);
   });
 });
 

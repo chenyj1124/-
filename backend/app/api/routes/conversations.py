@@ -1,10 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.db.session import get_db
 from app.models import Conversation, Message, User
+from app.services.model_registry import get_logical_model
 from app.schemas.conversation import (
     ConversationCreate,
     ConversationOut,
@@ -20,10 +21,12 @@ async def list_conversations(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    # 最近发过消息的会话置顶；从未发过消息的空白会话按创建时间倒序排在后面。
+    activity_at = func.coalesce(Conversation.last_message_at, Conversation.created_at)
     result = await db.execute(
         select(Conversation)
         .where(Conversation.user_id == user.id)
-        .order_by(Conversation.last_message_at.desc())
+        .order_by(activity_at.desc(), Conversation.created_at.desc(), Conversation.id.desc())
     )
     return result.scalars().all()
 
@@ -54,8 +57,19 @@ async def update_conversation(
 ):
     conversation = await _get_owned_conversation(db, user.id, conversation_id)
     if body.title is not None:
-        conversation.title = body.title.strip()
+        title = body.title.strip()
+        if not title:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "INVALID_TITLE", "message": "会话标题不能为空"},
+            )
+        conversation.title = title
     if body.model_id is not None:
+        if get_logical_model(body.model_id) is None:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "MODEL_NOT_FOUND", "message": "未知模型"},
+            )
         conversation.model_id = body.model_id
     await db.commit()
     await db.refresh(conversation)

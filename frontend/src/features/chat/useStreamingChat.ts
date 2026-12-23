@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { streamChat } from "../../api/chat";
+import { ApiRequestError } from "../../api/client";
 import type { ChatStreamEvent, Message } from "../../types";
 
 export interface SendOptions {
@@ -11,9 +12,19 @@ export interface SendOptions {
 
 type Updater = (prev: Message[]) => Message[];
 
+function classifyError(error: unknown): string {
+  if (error instanceof ApiRequestError) {
+    return error.code || `HTTP_${error.status}`;
+  }
+  if (error instanceof Error && error.name === "TypeError") {
+    return "NETWORK_ERROR";
+  }
+  return "STREAM_ERROR";
+}
+
 /**
  * 管理流式聊天的发送、追加缓冲（requestAnimationFrame 合并渲染）、
- * 停止与会话隔离。assistant 消息的 content/reasoning 通过追加 ref 缓冲，
+ * 停止、失败重试与会话隔离。assistant 消息的 content/reasoning 通过追加 ref 缓冲，
  * 每帧 flush 一次到外部状态。
  */
 export function useStreamingChat(
@@ -26,6 +37,9 @@ export function useStreamingChat(
   // 记录当前流所属会话，防止旧流事件写入新会话
   const conversationRef = useRef<string>(conversationId);
   const activeAssistantRef = useRef<string | null>(null);
+  const lastRequestRef = useRef<{ content: string; options: SendOptions } | null>(
+    null,
+  );
 
   // rAF 追加缓冲
   const pendingRef = useRef<{ reasoning: string; content: string }>({
@@ -69,6 +83,7 @@ export function useStreamingChat(
       abortRef.current?.abort();
       abortRef.current = null;
       activeAssistantRef.current = null;
+      lastRequestRef.current = null;
       setStreaming(false);
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current);
@@ -98,6 +113,7 @@ export function useStreamingChat(
 
       const conversationIdAtSend = conversationId;
       conversationRef.current = conversationIdAtSend;
+      lastRequestRef.current = { content, options };
 
       // 用户消息立即上屏
       const userMessage: Message = {
@@ -136,6 +152,17 @@ export function useStreamingChat(
 
       const controller = new AbortController();
       abortRef.current = controller;
+
+      const markFailed = (errorCode: string) => {
+        flushPending();
+        onChange((prev) =>
+          prev.map((m) =>
+            m.id === activeAssistantRef.current
+              ? { ...m, status: "failed", error_code: errorCode }
+              : m,
+          ),
+        );
+      };
 
       const handleEvent = (event: ChatStreamEvent) => {
         // 会话隔离：旧流事件不能写入新会话
@@ -199,18 +226,7 @@ export function useStreamingChat(
             break;
           case "error":
           case "protocol_error":
-            flushPending();
-            onChange((prev) =>
-              prev.map((m) =>
-                m.id === activeAssistantRef.current
-                  ? {
-                      ...m,
-                      status: "failed",
-                      error_code: event.code,
-                    }
-                  : m,
-              ),
-            );
+            markFailed(event.code);
             break;
         }
       };
@@ -226,7 +242,7 @@ export function useStreamingChat(
           },
           { onEvent: handleEvent, signal: controller.signal },
         );
-        // 若因 abort 终止，标记 stopped
+        // 仅主动停止/切换会话导致的中断才标记 stopped
         if (terminal === "" && controller.signal.aborted) {
           flushPending();
           onChange((prev) =>
@@ -236,16 +252,25 @@ export function useStreamingChat(
                 : m,
             ),
           );
+        } else if (terminal === "") {
+          markFailed("STREAM_INTERRUPTED");
         }
-      } catch {
-        flushPending();
-        onChange((prev) =>
-          prev.map((m) =>
-            m.id === activeAssistantRef.current
-              ? { ...m, status: "stopped" }
-              : m,
-          ),
-        );
+      } catch (error) {
+        const aborted =
+          controller.signal.aborted ||
+          (error instanceof DOMException && error.name === "AbortError");
+        if (aborted) {
+          flushPending();
+          onChange((prev) =>
+            prev.map((m) =>
+              m.id === activeAssistantRef.current
+                ? { ...m, status: "stopped" }
+                : m,
+            ),
+          );
+        } else {
+          markFailed(classifyError(error));
+        }
       } finally {
         flushPending();
         setStreaming(false);
@@ -255,5 +280,11 @@ export function useStreamingChat(
     [streaming, conversationId, onChange, scheduleFlush, flushPending],
   );
 
-  return { send, stop, streaming };
+  const retry = useCallback(() => {
+    const last = lastRequestRef.current;
+    if (streaming || !last) return;
+    void send(last.content, last.options);
+  }, [send, streaming]);
+
+  return { send, stop, retry, streaming };
 }

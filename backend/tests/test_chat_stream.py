@@ -60,6 +60,7 @@ async def test_provider_handles_utf8_split_across_chunks():
     split = 5
     stream.feed(full[:split])
     stream.feed(full[split:])
+    stream.finish()
     reasoning, content = await _collect(stream)
     assert "".join(content) == "你好，世界🌍"
     assert reasoning == []
@@ -97,15 +98,23 @@ from app.services.providers.deepseek import ProviderDelta, ProviderStream
 from app.services.search.base import SearchResult, SearchSource
 
 
+def make_stream(deltas: list[ProviderDelta]) -> ProviderStream:
+    """用 SSE 字节构造一个已结束的 ProviderStream（供 fake model client 使用）。"""
+    s = ProviderStream()
+    for d in deltas:
+        key = "reasoning_content" if d.kind == "reasoning" else "content"
+        payload = {"choices": [{"delta": {key: d.text}}]}
+        s.feed((f"data: {json.dumps(payload, ensure_ascii=False)}\n\n").encode("utf-8"))
+    s.finish()
+    return s
+
+
 class _FakeModelClient:
     def __init__(self, deltas: list[ProviderDelta]):
         self._deltas = deltas
 
     async def stream(self, upstream_id, messages, max_tokens):
-        s = ProviderStream()
-        for d in self._deltas:
-            s._pending.append(d)
-        return s
+        return make_stream(self._deltas)
 
 
 class _FakeSearchProvider:

@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { SSEParser, isTerminalEvent } from "./chat";
+import { SSEParser, isTerminalEvent, streamChat } from "./chat";
+import { setAccessToken } from "./client";
 
 function feedAll(chunks: string[]): ReturnType<SSEParser["feed"]> {
   const parser = new SSEParser();
@@ -113,5 +114,74 @@ describe("SSEParser", () => {
     const types = events.map((e) => e.type);
     expect(types).not.toContain("ping");
     expect(types).toContain("content_delta");
+  });
+});
+
+describe("streamChat 401 自动刷新", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setAccessToken(null);
+  });
+
+  it("流式请求遇到 401 时刷新令牌并重试", async () => {
+    const sseBody =
+      sse({ type: "content_delta", delta: "你好" }) +
+      sse({ type: "done", message_id: "m1" });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: { code: "UNAUTHENTICATED", message: "未认证" } }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ access_token: "fresh-token" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(sseBody, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    setAccessToken("expired-token");
+
+    const events: ReturnType<SSEParser["feed"]> = [];
+    const terminal = await streamChat(
+      "c1",
+      { content: "hi", model_id: "flash", deep_thinking: false, web_search: false },
+      { onEvent: (e) => events.push(e) },
+    );
+
+    expect(terminal).toBe("done");
+    expect(events.map((e) => e.type)).toEqual(["content_delta", "done"]);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/auth/refresh");
+    const retryHeaders = fetchMock.mock.calls[2][1].headers as Record<string, string>;
+    expect(retryHeaders.Authorization).toBe("Bearer fresh-token");
+  });
+
+  it("非 401 错误抛出带错误码的 ApiRequestError", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ detail: { code: "MODEL_NOT_CONFIGURED", message: "模型未配置" } }), {
+          status: 422,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+
+    await expect(
+      streamChat(
+        "c1",
+        { content: "hi", model_id: "flash", deep_thinking: false, web_search: false },
+        { onEvent: () => {} },
+      ),
+    ).rejects.toMatchObject({ status: 422, code: "MODEL_NOT_CONFIGURED" });
   });
 });

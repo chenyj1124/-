@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Message } from "../../types";
+import { ApiRequestError } from "../../api/client";
 import { useStreamingChat } from "./useStreamingChat";
 
 // mock 流式客户端
@@ -113,6 +114,63 @@ describe("useStreamingChat", () => {
     expect(assistant?.content).toBe("部分内容");
     expect(assistant?.status).toBe("failed");
     expect(assistant?.error_code).toBe("X");
+  });
+
+  it("网络错误标记为 failed 而非 stopped，并提供重试", async () => {
+    mockedStreamChat.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+    let messages: Message[] = [];
+    const onChange = (fn: (prev: Message[]) => Message[]) => {
+      messages = fn(messages);
+    };
+    const { result } = renderHook(() =>
+      useStreamingChat("c1", messages, onChange),
+    );
+
+    await act(async () => {
+      await result.current.send("问题", { modelId: "flash", deepThinking: false, webSearch: false });
+    });
+    let assistant = messages.find((m) => m.role === "assistant");
+    expect(assistant?.status).toBe("failed");
+    expect(assistant?.error_code).toBe("NETWORK_ERROR");
+
+    mockedStreamChat.mockImplementationOnce(async (_id, _body, opts) => {
+      opts.onEvent({ type: "content_delta", delta: "重试成功" });
+      opts.onEvent({ type: "done", message_id: "a2" });
+      return "done";
+    });
+    await act(async () => {
+      result.current.retry();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      const assistants = messages.filter((m) => m.role === "assistant");
+      expect(assistants[assistants.length - 1].status).toBe("completed");
+    });
+    const assistants = messages.filter((m) => m.role === "assistant");
+    expect(assistants[assistants.length - 1].content).toBe("重试成功");
+  });
+
+  it("HTTP 错误保留后端错误码并标记 failed", async () => {
+    mockedStreamChat.mockRejectedValueOnce(
+      new ApiRequestError(422, "MODEL_NOT_CONFIGURED", "模型未配置"),
+    );
+
+    let messages: Message[] = [];
+    const onChange = (fn: (prev: Message[]) => Message[]) => {
+      messages = fn(messages);
+    };
+    const { result } = renderHook(() =>
+      useStreamingChat("c1", messages, onChange),
+    );
+
+    await act(async () => {
+      await result.current.send("问题", { modelId: "flash", deepThinking: false, webSearch: false });
+    });
+
+    const assistant = messages.find((m) => m.role === "assistant");
+    expect(assistant?.status).toBe("failed");
+    expect(assistant?.error_code).toBe("MODEL_NOT_CONFIGURED");
   });
 
   it("切换会话时取消旧流", async () => {

@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 7
     cookie_secure: bool = False
+    login_max_attempts: int = 5
+    login_window_seconds: int = 300
 
     # 模型与搜索配置（真实上游 ID / 密钥来自环境变量）
     deepseek_api_key: str = ""
@@ -36,9 +38,21 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def require_production_secret(self):
-        insecure = {"", "development-only-change-me"}
-        if self.environment != "development" and self.secret_key in insecure:
-            raise ValueError("SECRET_KEY must be configured outside development")
+        if self.environment == "development":
+            return self
+        weak_markers = (
+            "change-me",
+            "replace-with",
+            "smoke-test",
+            "dev-secret",
+            "e2e-secret",
+            "development-only",
+        )
+        lowered = self.secret_key.lower()
+        if len(self.secret_key) < 32 or any(m in lowered for m in weak_markers):
+            raise ValueError(
+                "SECRET_KEY must be a strong random value (>=32 chars, no placeholders) outside development"
+            )
         return self
 
     @property
