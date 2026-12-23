@@ -69,14 +69,20 @@ export default function ChatPage() {
     listMessages(activeId).then((history) => {
       if (cancelled) return;
       setMessages(history);
-      const conv = conversations.find((c) => c.id === activeId);
-      if (conv) setSelectedModel(conv.model_id);
     });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId]);
+
+  // 切换会话时同步该会话的模型；新建会话保留用户当前模型选择，
+  // 避免异步创建完成后覆盖用户刚做的选择。
+  function handleSelect(id: string) {
+    setActiveId(id);
+    const conv = conversations.find((c) => c.id === id);
+    if (conv) setSelectedModel(conv.model_id);
+  }
 
   async function handleNew() {
     const created = await createConversation();
@@ -127,7 +133,7 @@ export default function ChatPage() {
         conversations={conversations}
         activeId={activeId}
         onNew={handleNew}
-        onSelect={setActiveId}
+        onSelect={handleSelect}
         onRename={handleRename}
         onDelete={handleDelete}
       />
