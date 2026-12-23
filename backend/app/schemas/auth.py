@@ -1,4 +1,8 @@
+from typing import Optional
+
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+from app.schemas.conversation import ConversationOut
 
 
 class RegisterRequest(BaseModel):
@@ -24,3 +28,5 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserOut
+    # 本次登录自动创建的空白会话；刷新令牌会沿用该会话，不重复创建。
+    conversation: Optional[ConversationOut] = None

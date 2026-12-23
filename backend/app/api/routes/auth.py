@@ -16,8 +16,9 @@ from app.core.security import (
     verify_password,
 )
 from app.db.session import get_db
-from app.models import RefreshToken, User
+from app.models import Conversation, RefreshToken, User
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserOut
+from app.schemas.conversation import ConversationOut
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -63,16 +64,27 @@ async def login(
     if user is None or not verify_password(body.password, user.password_hash):
         raise HTTPException(status_code=401, detail="邮箱或密码错误")
 
+    # 仅在密码校验成功后，与本次登录的 refresh token 在同一事务内创建空白会话；
+    # 登录失败不会走到这里，因此不会产生任何会话。
     raw, token_hash, expires_at = generate_refresh_token()
+    conversation = Conversation(
+        user_id=user.id,
+        title="新会话",
+        model_id="flash",
+    )
+    db.add(conversation)
+    await db.flush()  # 生成 conversation.id，供 refresh token 绑定
     db.add(
         RefreshToken(
             id=new_id(),
             user_id=user.id,
             token_hash=token_hash,
+            conversation_id=conversation.id,
             expires_at=expires_at,
         )
     )
     await db.commit()
+    await db.refresh(conversation)
 
     response.set_cookie(
         key=COOKIE_NAME,
@@ -88,6 +100,7 @@ async def login(
     return TokenResponse(
         access_token=access_token,
         user=UserOut.model_validate(user),
+        conversation=ConversationOut.model_validate(conversation),
     )
 
 
@@ -107,10 +120,12 @@ async def refresh(
     stored = result.scalar_one_or_none()
 
     now = datetime.now(timezone.utc)
+    if stored is None:
+        raise HTTPException(status_code=401, detail="未认证")
     expires_at = stored.expires_at
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=timezone.utc)
-    if stored is None or stored.revoked_at is not None or expires_at <= now:
+    if stored.revoked_at is not None or expires_at <= now:
         raise HTTPException(status_code=401, detail="未认证")
 
     stored.revoked_at = now
@@ -119,12 +134,24 @@ async def refresh(
     if user is None:
         raise HTTPException(status_code=401, detail="未认证")
 
+    # 刷新仅恢复本次登录的会话，不新建会话；若该会话已被用户删除则返回 None。
+    conversation = None
+    if stored.conversation_id:
+        conversation_result = await db.execute(
+            select(Conversation).where(
+                Conversation.id == stored.conversation_id,
+                Conversation.user_id == user.id,
+            )
+        )
+        conversation = conversation_result.scalar_one_or_none()
+
     raw, new_token_hash, expires_at = generate_refresh_token()
     db.add(
         RefreshToken(
             id=new_id(),
             user_id=user.id,
             token_hash=new_token_hash,
+            conversation_id=stored.conversation_id,
             expires_at=expires_at,
         )
     )
@@ -144,6 +171,11 @@ async def refresh(
     return TokenResponse(
         access_token=access_token,
         user=UserOut.model_validate(user),
+        conversation=(
+            ConversationOut.model_validate(conversation)
+            if conversation is not None
+            else None
+        ),
     )
 
 

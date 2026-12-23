@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { logout, me } from "../../api/auth";
+import { consumePendingConversation, logout, me } from "../../api/auth";
 import {
   createConversation,
   deleteConversation,
@@ -16,6 +16,10 @@ import ConversationSidebar from "./ConversationSidebar";
 import MessageList from "./MessageList";
 import ModelSelector from "./ModelSelector";
 import { useStreamingChat } from "./useStreamingChat";
+
+function activeStorageKey(userId: number) {
+  return `deepseek.activeConversation.${userId}`;
+}
 
 export default function ChatPage() {
   const navigate = useNavigate();
@@ -44,13 +48,32 @@ export default function ChatPage() {
     Promise.all([me(), listConversations(), listModels()]).then(
       ([currentUser, list, modelList]) => {
         if (cancelled) return;
+        // 只在未被取消的挂载中消费，避免 StrictMode 双次挂载提前清空。
+        const pending = consumePendingConversation();
+        const validIds = new Set(list.map((c) => c.id));
+        const storageKey = activeStorageKey(currentUser.id);
+        const savedId = sessionStorage.getItem(storageKey);
+
+        let initialId: string | null = null;
+        if (pending?.source === "login" && pending.id && validIds.has(pending.id)) {
+          // 每次成功登录默认选中本次新建的空白会话，而非上一次的旧会话。
+          initialId = pending.id;
+          sessionStorage.removeItem(storageKey);
+        } else if (savedId && validIds.has(savedId)) {
+          // 刷新页面时保持用户当前正在查看的会话。
+          initialId = savedId;
+        } else if (pending?.id && validIds.has(pending.id)) {
+          initialId = pending.id;
+        } else {
+          initialId = list[0]?.id ?? null;
+        }
+
+        const initialConv = list.find((c) => c.id === initialId) ?? null;
         setUser(currentUser);
         setConversations(list);
         setModels(modelList);
-        if (list.length > 0) {
-          setActiveId(list[0].id);
-          setSelectedModel(list[0].model_id);
-        }
+        setActiveId(initialId);
+        setSelectedModel(initialConv?.model_id ?? "flash");
         setLoading(false);
       },
     );
@@ -58,6 +81,17 @@ export default function ChatPage() {
       cancelled = true;
     };
   }, []);
+
+  // 记录当前会话，页面刷新后恢复到用户手动选择的会话（不新建会话）。
+  useEffect(() => {
+    if (!user) return;
+    const key = activeStorageKey(user.id);
+    if (activeId) {
+      sessionStorage.setItem(key, activeId);
+    } else {
+      sessionStorage.removeItem(key);
+    }
+  }, [activeId, user]);
 
   // 切换会话时加载历史消息
   useEffect(() => {
@@ -109,6 +143,11 @@ export default function ChatPage() {
 
   async function handleLogout() {
     await logout();
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith("deepseek.activeConversation.")) {
+        sessionStorage.removeItem(key);
+      }
+    }
     navigate("/login");
   }
 

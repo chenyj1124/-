@@ -95,6 +95,16 @@ class RefreshToken(Base):
         BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    # 与本次登录一同创建的空白会话；刷新令牌轮换时沿用，保证同一次登录不重复建会话。
+    conversation_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey(
+            "conversations.id",
+            ondelete="SET NULL",
+            name="fk_refresh_tokens_conversation",
+        ),
+        nullable=True,
+    )
     expires_at: Mapped[datetime] = mapped_column(MySQLDateTime(fsp=6), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         MySQLDateTime(fsp=6), default=_utcnow, nullable=False

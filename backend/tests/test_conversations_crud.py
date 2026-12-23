@@ -60,7 +60,8 @@ async def test_conversation_list_only_contains_current_user():
         list_b = await client_b.get("/api/conversations", headers=_auth(token_b))
 
     assert list_b.status_code == 200
-    assert len(list_b.json()) == 2
+    # 登录自动创建 1 个空白会话 + 手动创建 2 个
+    assert len(list_b.json()) == 3
 
 
 @pytest.mark.asyncio

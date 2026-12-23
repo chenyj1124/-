@@ -37,14 +37,12 @@ function assistantContent(page) {
 }
 
 test.describe("DeepSeek 聊天端到端流程", () => {
-  test("注册、新建会话并发送 Markdown 流式消息", async ({ page }) => {
+  test("注册、登录自动创建空白会话并发送 Markdown 流式消息", async ({ page }) => {
     await registerAndLogin(page);
 
-    // 空状态
-    await expect(page.getByText("暂无会话")).toBeVisible();
-
-    // 新建会话
-    await page.getByRole("button", { name: "+ 新建会话" }).click();
+    // 登录成功后自动创建一个空白会话并默认选中
+    await expect(page.locator(".conversation")).toHaveCount(1);
+    await expect(page.locator(".chat-title")).toHaveText("新会话");
     await expect(page.getByPlaceholder(/输入消息/)).toBeVisible();
 
     // 输入 Markdown 消息并发送
@@ -61,7 +59,6 @@ test.describe("DeepSeek 聊天端到端流程", () => {
 
   test("选择 v4-pro 模型并开启深度思考", async ({ page }) => {
     await registerAndLogin(page);
-    await page.getByRole("button", { name: "+ 新建会话" }).click();
 
     // 选择 V4 Pro（支持推理）
     await page.getByLabel("选择模型").selectOption("v4-pro");
@@ -80,7 +77,6 @@ test.describe("DeepSeek 聊天端到端流程", () => {
 
   test("联网搜索返回来源并正常回答", async ({ page }) => {
     await registerAndLogin(page);
-    await page.getByRole("button", { name: "+ 新建会话" }).click();
 
     // 开启联网搜索
     await page.getByRole("checkbox", { name: /联网搜索/ }).check();
@@ -105,7 +101,6 @@ test.describe("DeepSeek 聊天端到端流程", () => {
 
   test("重命名与删除会话", async ({ page }) => {
     await registerAndLogin(page);
-    await page.getByRole("button", { name: "+ 新建会话" }).click();
     await expect(page.getByPlaceholder(/输入消息/)).toBeVisible();
 
     // 重命名
@@ -123,7 +118,6 @@ test.describe("DeepSeek 聊天端到端流程", () => {
 
   test("刷新后会话恢复（持久化）", async ({ page }) => {
     await registerAndLogin(page);
-    await page.getByRole("button", { name: "+ 新建会话" }).click();
     await expect(page.getByPlaceholder(/输入消息/)).toBeVisible();
 
     // 发送一条消息让会话有内容
@@ -139,7 +133,6 @@ test.describe("DeepSeek 聊天端到端流程", () => {
 
   test("停止生成", async ({ page }) => {
     await registerAndLogin(page);
-    await page.getByRole("button", { name: "+ 新建会话" }).click();
 
     await page.getByPlaceholder(/输入消息/).fill("触发一次生成");
     await page.getByRole("button", { name: "发送" }).click();
@@ -166,7 +159,6 @@ test.describe("DeepSeek 聊天端到端流程", () => {
 
   test("跨用户隔离：第二个用户无法访问第一个用户的会话", async ({ page }) => {
     await registerAndLogin(page);
-    await page.getByRole("button", { name: "+ 新建会话" }).click();
     await expect(page.getByPlaceholder(/输入消息/)).toBeVisible();
 
     // 第二个用户直接调后端，验证跨用户资源归属校验（404 语义）
@@ -191,5 +183,76 @@ test.describe("DeepSeek 聊天端到端流程", () => {
     expect(probe.status()).toBe(404);
 
     await api.dispose();
+  });
+
+  test("每次登录自动创建全新空白会话，旧会话保留可手动访问", async ({ page }) => {
+    const { email } = await registerAndLogin(page);
+
+    // 在首次登录的会话中留一条消息并重命名以便识别
+    await page.getByPlaceholder(/输入消息/).fill("第一条历史消息");
+    await page.getByRole("button", { name: "发送" }).click();
+    await expect(page.getByText("第一条历史消息")).toBeVisible();
+    await expect(assistantContent(page)).toContainText("DeepSeek");
+    await page.getByRole("button", { name: "重命名" }).click();
+    await page.locator(".rename-input").fill("旧会话A");
+    await page.locator(".rename-input").press("Enter");
+    await expect(page.locator(".chat-title")).toHaveText("旧会话A");
+
+    await page.getByRole("button", { name: "退出" }).click();
+    await expect(page).toHaveURL(/\/login/);
+
+    // 再次登录
+    await page.getByLabel("邮箱").fill(email);
+    await page.getByLabel("密码", { exact: true }).fill(PASSWORD);
+    await page.getByRole("button", { name: "登录" }).click();
+    await expect(page).toHaveURL(/\/chat/);
+
+    // 自动新建一个空白会话并默认选中，总数恰好为 2（无重复空白会话）
+    await expect(page.locator(".conversation")).toHaveCount(2);
+    await expect(page.locator(".chat-title")).toHaveText("新会话");
+    await expect(page.locator(".message-list")).toBeEmpty();
+
+    // 后续输入默认发送到新会话
+    await page.getByPlaceholder(/输入消息/).fill("发给新会话的消息");
+    await page.getByRole("button", { name: "发送" }).click();
+    await expect(page.getByText("发给新会话的消息")).toBeVisible();
+    await expect(assistantContent(page)).toContainText("DeepSeek");
+
+    // 旧会话仍可手动访问，且历史消息保留
+    await page.getByRole("button", { name: "旧会话A" }).click();
+    await expect(page.getByText("第一条历史消息")).toBeVisible();
+    await expect(page.getByText("发给新会话的消息")).toHaveCount(0);
+  });
+
+  test("登录失败不创建会话，刷新不重复创建空白会话", async ({ page }) => {
+    // 仅注册账号，不登录（注册接口不创建会话）
+    const api = await playwrightRequest.newContext();
+    const { username, email } = makeIdentity();
+    const reg = await api.post("http://localhost:8000/api/auth/register", {
+      data: { username, email, password: PASSWORD },
+    });
+    expect(reg.status()).toBe(201);
+    await api.dispose();
+
+    await page.goto("/login");
+    // 连续失败登录，不应创建任何会话
+    for (let i = 0; i < 2; i++) {
+      await page.getByLabel("邮箱").fill(email);
+      await page.getByLabel("密码", { exact: true }).fill("wrong-password");
+      await page.getByRole("button", { name: "登录" }).click();
+      await expect(page.locator(".auth-error")).toContainText("邮箱或密码错误");
+    }
+
+    // 成功登录后应有且仅有 1 个空白会话
+    await page.getByLabel("邮箱").fill(email);
+    await page.getByLabel("密码", { exact: true }).fill(PASSWORD);
+    await page.getByRole("button", { name: "登录" }).click();
+    await expect(page).toHaveURL(/\/chat/);
+    await expect(page.locator(".conversation")).toHaveCount(1);
+    await expect(page.locator(".chat-title")).toHaveText("新会话");
+
+    // 刷新页面不会重复创建空白会话
+    await page.reload();
+    await expect(page.locator(".conversation")).toHaveCount(1);
   });
 });
