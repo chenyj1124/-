@@ -5,13 +5,12 @@ from typing import Optional
 from sqlalchemy import (
     JSON,
     BigInteger,
-    DateTime,
     ForeignKey,
     Index,
     String,
     Text,
-    func,
 )
+from sqlalchemy.dialects.mysql import DATETIME as MySQLDateTime
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin
@@ -48,7 +47,7 @@ class Conversation(Base, TimestampMixin):
     title: Mapped[str] = mapped_column(String(50), nullable=False, default="新会话")
     model_id: Mapped[str] = mapped_column(String(50), nullable=False, default="flash")
     last_message_at: Mapped[Optional[datetime]] = mapped_column(
-        DateTime(6), nullable=True
+        MySQLDateTime(fsp=6), nullable=True
     )
 
     user: Mapped["User"] = relationship(back_populates="conversations")
@@ -76,7 +75,7 @@ class Message(Base):
     sources: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
     error_code: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(6), default=_utcnow, nullable=False
+        MySQLDateTime(fsp=6), default=_utcnow, nullable=False
     )
 
     conversation: Mapped["Conversation"] = relationship(back_populates="messages")
@@ -94,10 +93,12 @@ class RefreshToken(Base):
         BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(6), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(MySQLDateTime(fsp=6), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(6), server_default=func.now(), nullable=False
+        MySQLDateTime(fsp=6), default=_utcnow, nullable=False
     )
-    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(6), nullable=True)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(
+        MySQLDateTime(fsp=6), nullable=True
+    )
 
     __table_args__ = (Index("ix_refresh_tokens_user_expires", "user_id", "expires_at"),)
