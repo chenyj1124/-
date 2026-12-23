@@ -35,6 +35,52 @@ _TAG_RE = re.compile(r"<[^>]+>")
 _YEAR_RE = re.compile(r"(?<!\d)(20\d{2})\s*年")
 _TIME_WORDS = ("最新", "目前", "当前", "现在", "今年")
 
+# 口语化提问中的虚词与泛时间词：Bing 中文检索常被“今天”等词带偏到日历/历史页面，
+# 检索前剥离这些词、只保留主题关键词，可显著提升结果相关性。
+_FILLER_RE = re.compile(
+    r"(请问|帮我|告诉我|能不能|可不可以|怎么样|怎么|是什么|是多少|有什么|有哪些|什么|哪些|哪个|多少|是不是|有没有|"
+    r"吗|呢|啊|吧|呀|的|了|是|有|一下|今天|今日|现在|目前|当前|最近|今年|本周|这周|"
+    r"？|\?|！|!|，|,|。|\.|\s)+"
+)
+
+
+def normalize_search_query(query: str) -> str:
+    """把自然语言问题转成更适合搜索引擎的关键词串。"""
+    cleaned = _FILLER_RE.sub("", query or "").strip()
+    # 在中英文/数字边界补空格，避免 "DeepSeek定价" 这类粘连影响分词
+    cleaned = re.sub(r"([A-Za-z0-9])([\u4e00-\u9fff])", r"\1 \2", cleaned)
+    cleaned = re.sub(r"([\u4e00-\u9fff])([A-Za-z0-9])", r"\1 \2", cleaned)
+    return cleaned or (query or "").strip()
+
+
+def _query_terms(query: str) -> list[str]:
+    """提取用于相关性判定的中文二元组与英文/数字词。"""
+    text = normalize_search_query(query).lower()
+    terms: list[str] = []
+    for run in re.findall(r"[\u4e00-\u9fff]+", text):
+        if len(run) == 1:
+            terms.append(run)
+        else:
+            terms.extend(run[i : i + 2] for i in range(len(run) - 1))
+    terms.extend(re.findall(r"[a-z0-9]{2,}", text))
+    return list(dict.fromkeys(terms))
+
+
+def filter_relevant_sources(sources: list[SearchSource], query: str) -> list[SearchSource]:
+    """剔除与问题主题无关的检索结果，避免把日历/词条页当作事实依据。"""
+    terms = _query_terms(query)
+    if not terms:
+        return sources[:MAX_SOURCES]
+    relevant = [
+        s
+        for s in sources
+        if any(
+            term in f"{s.title} {s.snippet} {s.url}".lower()
+            for term in terms
+        )
+    ]
+    return relevant[:MAX_SOURCES]
+
 
 def _clean(text: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(_TAG_RE.sub("", text or ""))).strip()
@@ -68,22 +114,32 @@ class BingHtmlProvider:
         self.timeout_seconds = timeout_seconds or settings.search_timeout_seconds
 
     async def search(self, query: str) -> SearchResult:
+        search_query = normalize_search_query(query)
         try:
             async with httpx.AsyncClient(
                 timeout=self.timeout_seconds,
                 follow_redirects=True,
                 headers={"User-Agent": _USER_AGENT, "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"},
             ) as client:
-                resp = await client.get(_BING_ENDPOINT, params={"q": query})
+                resp = await client.get(_BING_ENDPOINT, params={"q": search_query})
+                if resp.status_code >= 400:
+                    raise SearchError(
+                        "SEARCH_UPSTREAM_ERROR", f"联网搜索返回 HTTP {resp.status_code}"
+                    )
+                sources = filter_relevant_sources(parse_bing_html(resp.text), search_query)
+                if not sources and search_query != query:
+                    # 关键词化结果均不相关时，回退原始问题再检索一次
+                    resp = await client.get(_BING_ENDPOINT, params={"q": query})
+                    if resp.status_code >= 400:
+                        raise SearchError(
+                            "SEARCH_UPSTREAM_ERROR", f"联网搜索返回 HTTP {resp.status_code}"
+                        )
+                    sources = filter_relevant_sources(parse_bing_html(resp.text), search_query)
         except (httpx.TimeoutException, httpx.ConnectTimeout) as exc:
             raise SearchError("SEARCH_TIMEOUT", "联网搜索超时") from exc
         except httpx.HTTPError as exc:
             raise SearchError("SEARCH_UPSTREAM_ERROR", "联网搜索服务暂不可用") from exc
 
-        if resp.status_code >= 400:
-            raise SearchError("SEARCH_UPSTREAM_ERROR", f"联网搜索返回 HTTP {resp.status_code}")
-
-        sources = parse_bing_html(resp.text)
         return SearchResult(
             query=query,
             sources=sources,

@@ -23,7 +23,7 @@ _LOGICAL_MODELS = [
     {
         "id": "flash",
         "display_name": "Flash",
-        "supports_reasoning": False,
+        "supports_reasoning": True,
         "upstream_env": "MODEL_FLASH_UPSTREAM",
     },
     {
@@ -37,14 +37,14 @@ _LOGICAL_MODELS = [
         "display_name": "DeepSeek Chat",
         "supports_reasoning": False,
         "upstream_env": "MODEL_DEEPSEEK_CHAT_UPSTREAM",
-        "upstream_default": "deepseek-chat",
+        "upstream_default": "deepseek-flash",
     },
     {
         "id": "deepseek-reasoner",
         "display_name": "DeepSeek Reasoner",
         "supports_reasoning": True,
         "upstream_env": "MODEL_DEEPSEEK_REASONER_UPSTREAM",
-        "upstream_default": "deepseek-reasoner",
+        "upstream_default": "deepseek-v4-pro",
     },
 ]
 

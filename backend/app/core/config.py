@@ -19,15 +19,18 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 7
     cookie_secure: bool = False
+    login_max_attempts: int = 5
+    login_window_seconds: int = 300
+    login_rate_limit_backend: str = "memory"  # memory | mysql
 
     # 模型与搜索配置（真实上游 ID / 密钥来自环境变量）
     deepseek_api_key: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
     model_flash_upstream: str = ""
     model_v4_pro_upstream: str = ""
-    model_deepseek_chat_upstream: str = "deepseek-chat"
-    model_deepseek_reasoner_upstream: str = "deepseek-reasoner"
-    search_provider: str = ""  # 空表示未配置；可选值如 "tavily" / "mock"
+    model_deepseek_chat_upstream: str = "deepseek-flash"
+    model_deepseek_reasoner_upstream: str = "deepseek-v4-pro"
+    search_provider: str = ""  # 空表示未配置；可选值如 "bing" / "tavily" / "mock"
     search_api_key: str = ""
     search_base_url: str = ""
     search_timeout_seconds: float = 10.0
@@ -36,9 +39,42 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def require_production_secret(self):
-        insecure = {"", "development-only-change-me"}
-        if self.environment != "development" and self.secret_key in insecure:
-            raise ValueError("SECRET_KEY must be configured outside development")
+        if self.environment == "development":
+            return self
+        weak_markers = (
+            "change-me",
+            "replace-with",
+            "smoke-test",
+            "dev-secret",
+            "e2e-secret",
+            "development-only",
+        )
+        lowered = self.secret_key.lower()
+        if len(self.secret_key) < 32 or any(m in lowered for m in weak_markers):
+            raise ValueError(
+                "SECRET_KEY must be a strong random value (>=32 chars, no placeholders) outside development"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def require_secure_cookie_for_https(self):
+        if self.environment == "development":
+            return self
+        if (
+            any(origin.startswith("https://") for origin in self.origins)
+            and not self.cookie_secure
+        ):
+            raise ValueError(
+                "COOKIE_SECURE=true is required when FRONTEND_ORIGINS contains https://"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_rate_limit_backend(self):
+        if self.login_rate_limit_backend not in ("memory", "mysql"):
+            raise ValueError(
+                "LOGIN_RATE_LIMIT_BACKEND must be 'memory' or 'mysql'"
+            )
         return self
 
     @property

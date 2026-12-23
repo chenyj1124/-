@@ -27,13 +27,14 @@
 
 | 模块 | 说明 |
 | --- | --- |
-| 登录注册 | 注册、登录、退出、JWT Access Token + HttpOnly Refresh Cookie（轮换与撤销）、受保护路由 |
-| 会话管理 | 会话列表、新建、删除、重命名；跨用户访问一律 404 隔离 |
-| SSE 流式对话 | 后端逐段推送，前端增量渲染；事件顺序 `ready → search_started → search_result → reasoning_delta → content_delta → done/error` |
+| 登录注册 | 注册、登录、退出、JWT Access Token + HttpOnly Refresh Cookie（轮换与撤销）、受保护路由；密码最少 10 位，登录失败按来源 IP + 邮箱滑动窗口限流（默认 5 次/5 分钟，超限返回 429 + Retry-After；支持 `memory` 单进程与 `mysql` 多实例共享两种后端）；前端 401 自动刷新令牌并重试原请求 |
+| 会话管理 | 每次成功登录自动创建并默认切换到一个全新空白会话（失败登录不创建、同一次登录不重复创建）；刷新令牌复用该会话，历史会话保留可手动访问；会话列表、新建、删除、重命名；标题空白与未知模型被拒绝；跨用户访问一律 404 隔离；最近发消息的会话置顶，空白会话按创建时间倒序 |
+| SSE 流式对话 | 后端从上游逐块读取并实时转发（队列驱动，收到响应头即开始产出，不整段缓冲），前端增量渲染；事件顺序 `ready → search_started → search_result → reasoning_delta → content_delta → done/error`；多字节 UTF-8 跨分块增量解码；多轮对话携带同会话历史上下文（最近 20 条有效消息） |
+| 停止与失败恢复 | 用户停止或客户端断连时用独立会话保存已生成内容并标记 `stopped`；上游中途失败保留已生成内容并标记 `failed` + 错误码；前端网络/HTTP 错误标记 `failed` 而非 `stopped`，失败消息提供重试按钮；初始化/历史加载/会话操作失败均有错误提示与重试入口 |
 | Markdown 流式渲染 | 标题、列表、表格、链接、引用、代码块；禁用原始 HTML，防 XSS |
-| 深度思考 | 展示模型接口实际返回的推理内容；模型不支持时开关禁用并提示 |
-| 联网搜索 | 真实 Bing/Tavily 检索；展示搜索状态、编号来源标题与可访问链接；结果上限 5 条，URL 白名单（仅 http/https）；空结果/证据不足/冲突/失败时明确披露不确定性 |
-| 模型切换 | `Flash`、`V4 Pro`、`DeepSeek Chat`、`DeepSeek Reasoner` 四个逻辑入口；实际上游 ID 与可用性由后端环境变量配置 |
+| 深度思考 | 展示模型接口实际返回的推理内容；`Flash` 与 `V4 Pro` 均支持，勾选时向上游透传 `thinking: {"type": "enabled"}`；模型不支持时开关禁用并提示 |
+| 联网搜索 | 真实 Bing/Tavily 检索；查询关键词化与来源相关性过滤，避免答非所问与提示词泄漏；注入检索证据与提示注入隔离约束，展示搜索状态、编号来源标题与可访问链接；结果上限 5 条，URL 白名单（仅 http/https）；空结果/证据不足/冲突/失败时明确披露不确定性 |
+| 模型切换 | `Flash`、`V4 Pro`、`DeepSeek Chat`、`DeepSeek Reasoner` 四个逻辑入口；实际上游 ID 由后端环境变量配置，真实 DeepSeek V4 推荐映射为 `deepseek-flash` / `deepseek-v4-pro` |
 | 持久化 | 会话与消息落 MySQL，刷新后恢复 |
 
 ---
@@ -170,7 +171,8 @@ pip install -e ".[dev]"
 export DATABASE_URL="mysql+asyncmy://root:root@127.0.0.1:3306/deepseek_chat"
 python -m alembic -c alembic.ini upgrade head
 
-# 启动（需配置模型/搜索密钥，未配置时相关模型标记“未配置”）
+# 启动（从项目根目录加载 .env，避免 backend 工作目录读不到根 .env）
+cd .. && set -a && source .env && set +a && cd backend
 uvicorn app.main:app --reload --port 8000
 ```
 
@@ -186,10 +188,13 @@ npm run dev        # http://localhost:5173，代理 /api 到 8000
 
 | 键 | 说明 |
 | --- | --- |
-| `SECRET_KEY` | JWT 签名密钥（生产必填强随机值） |
+| `SECRET_KEY` | JWT 签名密钥（非 development 环境强制 ≥32 位且不得含占位词） |
+| `LOGIN_MAX_ATTEMPTS` / `LOGIN_WINDOW_SECONDS` | 登录失败限流阈值与窗口（默认 5 次 / 300 秒） |
+| `LOGIN_RATE_LIMIT_BACKEND` | 登录限流存储：`memory`（单实例进程内，默认）／`mysql`（`login_failures` 表共享计数，多实例必选，Compose 默认） |
+| `COOKIE_SECURE` | Refresh Cookie 的 Secure 标志；生产环境 `FRONTEND_ORIGINS` 含 `https://` 时强制必须为 `true`，否则启动校验失败 |
 | `DATABASE_URL` | MySQL 连接串 |
-| `DEEPSEEK_API_KEY` | 上游模型密钥（留空则模型不可用） |
-| `MODEL_FLASH_UPSTREAM` 等 | 各逻辑模型对应的实际上游 ID |
+| `DEEPSEEK_API_KEY` | 真实 DeepSeek 上游密钥（留空则模型不可用；切勿提交或公开分享） |
+| `MODEL_FLASH_UPSTREAM` 等 | 逻辑模型对应的实际上游 ID；当前真实 API 推荐映射：`flash`→`deepseek-flash`、`v4-pro`→`deepseek-v4-pro`、`deepseek-chat`→`deepseek-flash`、`deepseek-reasoner`→`deepseek-v4-pro`（旧别名 `deepseek-chat`/`deepseek-reasoner` 会被上游回退到 `deepseek-flash`） |
 | `SEARCH_PROVIDER` | 联网搜索提供方：`bing`（真实检索，无需密钥，默认）／`tavily`（需 `SEARCH_API_KEY`）／`mock`（空结果占位，仅联调）／留空（未配置） |
 | `SEARCH_API_KEY` / `SEARCH_BASE_URL` / `SEARCH_TIMEOUT_SECONDS` | Tavily 密钥、可选自定义端点与搜索超时 |
 
@@ -200,7 +205,7 @@ npm run dev        # http://localhost:5173，代理 /api 到 8000
 - **有来源**：要求仅依据检索资料回答事实性与时效性问题，每条事实陈述按 `[1]`…`[n]` 标注来源编号；前端来源卡片带对应编号、标题链接与摘要，可逐条核验。
 - **空结果 / 证据不足 / 来源冲突**：`assess_evidence` 给出确定性状态（`empty` / `weak` / `conflict`），前端展示黄色核验提示条，模型被要求在回答开头披露不确定性，禁止编造具体数字、日期或结论。
 - **搜索超时或上游异常**：发出 `search_failed` 事件并展示红色提示条，降级为明确标注「未经联网验证」的回答，不静默声称已联网；仅当搜索服务未配置时返回 `SEARCH_NOT_CONFIGURED` 错误。
-- **真实模型生成**：上述约束通过 system prompt 注入，最终回答质量取决于配置的上游模型；未配置 `DEEPSEEK_API_KEY` 时本地 Mock 上游仅用于演示协议与界面，不代表真实模型能力。
+- **真实模型生成**：上述约束通过 system prompt 注入，最终回答质量取决于配置的上游模型。配置真实 `DEEPSEEK_API_KEY` 后，模型会基于检索资料生成带 `[编号]` 引用的回答，并在资料不足或时效存疑时主动披露不确定性；未配置密钥时模型标记为「未配置」，E2E 测试使用的 Mock 上游仅用于联调，不代表真实模型能力。
 
 ### Docker 部署
 
@@ -214,10 +219,15 @@ docker compose up --build -d
 ```
 
 - 前端：`http://localhost`（Nginx）
-- 后端健康检查：`http://localhost:8000/api/health`
+- 健康检查：`http://localhost/api/health`（经前端 Nginx 代理）
+- MySQL 与后端仅容器网络内可达，不向宿主机发布 3306/8000 端口
 - MySQL：命名卷 `mysql_data` 持久化，重启数据不丢
 
-> 容器启动时后端 `docker-entrypoint.sh` 会等待 MySQL 健康后自动执行 Alembic 迁移。
+> - 容器启动时后端 `docker-entrypoint.sh` 会等待 MySQL 健康后自动执行 Alembic 迁移。
+> - 启动前必须在 `.env` 填写强随机 `SECRET_KEY`、`MYSQL_ROOT_PASSWORD`、`MYSQL_PASSWORD`；缺失或占位值会被 Compose 与后端配置校验拒绝。
+> - 本地 `.env` 不应提交；当前仓库中 `.env` 已被 `.gitignore` 忽略。
+> - 多副本部署请设置 `LOGIN_RATE_LIMIT_BACKEND=mysql`（Compose 默认值），由 `login_failures` 表共享计数；单实例默认 `memory` 无需额外表访问。
+> - HTTPS 部署：在 `.env` 设置 `FRONTEND_ORIGINS=https://你的域名` 与 `COOKIE_SECURE=true`，并用反代终止 TLS；生产配置校验会拒绝 `https://` + `COOKIE_SECURE=false`。
 
 ---
 
@@ -225,19 +235,19 @@ docker compose up --build -d
 
 ```bash
 # 后端单元/集成测试
-cd backend && pytest -q                     # 36 用例
+cd backend && pytest -q                     # 104 用例
 
 # 前端单元测试
-cd frontend && npm test -- --run           # 26 用例
+cd frontend && npm test -- --run           # 45 用例
 
 # 前端构建
 cd frontend && npm run build
 
 # 端到端测试（自动拉起 mock 上游 + 后端 + 前端）
-cd frontend && npm run test:e2e            # 9 用例
+cd frontend && npm run test:e2e            # 12 用例
 ```
 
-E2E 依赖本地 MySQL 运行（自动创建 `deepseek_chat_e2e` 库并迁移），通过 Mock 上游覆盖注册登录、会话 CRUD、模型切换、Markdown 流式、深度思考、联网搜索、刷新恢复、停止生成、错误提示与跨用户隔离。
+E2E 依赖本地 MySQL 运行（自动创建 `deepseek_chat_e2e` 库并迁移），通过 Mock 上游（按字节切分含多字节 UTF-8 跨块场景）覆盖注册登录、会话 CRUD、模型切换、Markdown 流式、深度思考、联网搜索、刷新恢复、停止生成、错误提示与跨用户隔离。
 
 ---
 
@@ -299,13 +309,13 @@ E2E 依赖本地 MySQL 运行（自动创建 `deepseek_chat_e2e` 库并迁移）
 6. 全量回归与规格验收矩阵核对。
 7. 提交并合并 dev。
 
-> **说明**：开发机 Docker Desktop 依赖 WSL2、而 WSL 被本机安全策略禁止，`docker compose up` 无法在本机执行。因此改用**方案 3（等价冒烟）**完成了容器部署关键逻辑的验证：用本机三进程（后端 uvicorn + MySQL + Nginx）复现三容器拓扑，并重点验证了 Nginx 反向代理层。实测结论：后端 SSE 响应带 `Content-Type: text/event-stream` 与 `X-Accel-Buffering: no` 头，叠加 nginx.conf 的 `proxy_buffering off`，流式事件以 ~20ms 间隔实时转发、未被缓冲。真正的 `docker compose up --build` 仍需在启用 WSL2 的机器上执行一次以确认镜像构建。
+> **说明**：开发机 Docker Desktop 依赖 WSL2、而 WSL 被本机安全策略禁止，`docker compose up` 无法在本机执行。因此改用**方案 3（等价冒烟）**完成了容器部署关键逻辑的验证：用本机三进程（后端 uvicorn + MySQL + Nginx）复现三容器拓扑，并重点验证了 Nginx 反向代理层。实测结论：后端 SSE 响应带 `Content-Type: text/event-stream` 与 `X-Accel-Buffering: no` 头，叠加 nginx.conf 的 `proxy_buffering off`，流式事件逐段实时转发、未被缓冲。真正的 `docker compose up --build` 仍需在启用 WSL2 的机器上执行一次以确认镜像构建。
 
 ### GitFlow 收尾
 
 - 三个 Task 均从最新 dev 切 feature 分支，测试通过后 `merge --no-ff` 合并 dev。
-- main 始终保持空根提交，无任何直接开发提交。
-- 推送 dev 与创建 dev → main PR 需用户明确授权后执行。
+- main 仅通过 PR 合入，无直接推送；已开启分支保护（禁止直接推送与删除）。
+- 后续功能（真实联网搜索、登录空白会话、问题整改、Flash 深度思考、搜索相关性、真实 V4 映射与配置加固）均在 dev 上提交并通过 dev → main PR 合入。
 
 ---
 
@@ -331,13 +341,15 @@ E2E 依赖本地 MySQL 运行（自动创建 `deepseek_chat_e2e` 库并迁移）
 
 | 套件 | 数量 | 结果 |
 | --- | --- | --- |
-| 后端 pytest | 50 | ✅ 全部通过 |
-| 前端 Vitest | 29 | ✅ 全部通过 |
+| 后端 pytest | 104 | ✅ 全部通过 |
+| 前端 Vitest | 45 | ✅ 全部通过 |
 | 前端构建 | — | ✅ 成功 |
-| Playwright E2E | 9 | ✅ 全部通过 |
+| Playwright E2E | 12 | ✅ 全部通过 |
 | `docker compose config -q` | — | ✅ 通过 |
 | 等价容器冒烟（方案 3：本机三进程 + Nginx） | — | ✅ 通过（SSE 未被缓冲，实时转发） |
 | 真实 `docker compose up` | — | ⏸ 需启用 WSL2 的机器（仅缺镜像构建这一步） |
+
+> **仍需用户侧处理**：轮换曾在对话中明文出现的 DeepSeek API Key 与 GitHub PAT；在启用 WSL2 的环境补跑一次 `docker compose up --build` 验证镜像构建。
 
 ---
 

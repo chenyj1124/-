@@ -13,7 +13,7 @@ from app.api.deps import get_current_user
 from app.db.session import get_db
 from app.models import Conversation, Message, User
 from app.schemas.chat import ChatRequest
-from app.services.chat_service import ChatService
+from app.services.chat_service import ChatService, persist_message_snapshot
 from app.services.model_client import build_model_client
 from app.services.search.configured import get_search_provider
 
@@ -52,14 +52,14 @@ async def stream_message(
             detail={"code": "REASONING_NOT_SUPPORTED", "message": "该模型不支持深度思考"},
         )
 
-    # 更新会话模型（切换模型只影响后续消息）
-    conversation.model_id = body.model_id
-
     from datetime import timedelta
 
     from app.models import _utcnow
 
     now = _utcnow()
+    # 更新会话模型与最近活动时间（决定会话列表排序）
+    conversation.model_id = body.model_id
+    conversation.last_message_at = now
     user_message = Message(
         conversation_id=conversation.id,
         role="user",
@@ -84,25 +84,54 @@ async def stream_message(
 
     service = get_chat_service()
 
+    async def _save_stopped() -> None:
+        await asyncio.shield(
+            persist_message_snapshot(
+                assistant_message.id,
+                content=assistant_message.content,
+                reasoning_content=assistant_message.reasoning_content,
+                sources=assistant_message.sources,
+                search_status=assistant_message.search_status,
+                search_notice=assistant_message.search_notice,
+                status="stopped",
+            )
+        )
+
     async def event_stream() -> AsyncIterator[str]:
+        service_stream = service.stream_chat(
+            db, conversation, user_message, assistant_message, body
+        )
+        terminal_seen = False
         try:
-            async for event in service.stream_chat(
-                db, conversation, user_message, assistant_message, body
-            ):
+            async for event in service_stream:
+                if event.get("type") in ("done", "error"):
+                    terminal_seen = True
                 yield _sse(event)
-        except asyncio.CancelledError:
-            # 客户端断连：保存已生成内容并标记 stopped
-            assistant_message.status = "stopped"
-            await db.commit()
+        except (asyncio.CancelledError, GeneratorExit):
+            # 客户端停止/断连：先关闭上游流，再用独立会话保存已生成内容并标记 stopped
+            try:
+                await service_stream.aclose()
+            except Exception:  # noqa: BLE001
+                pass
+            if not terminal_seen:
+                await _save_stopped()
             raise
         except Exception as exc:  # noqa: BLE001
             await db.rollback()
             assistant_message.status = "failed"
             assistant_message.error_code = "INTERNAL_ERROR"
-            await db.commit()
+            try:
+                await db.commit()
+            except Exception:  # noqa: BLE001
+                await _save_stopped()
             yield _sse(
                 {"type": "error", "code": "INTERNAL_ERROR", "message": "服务内部错误", "retryable": True}
             )
+        finally:
+            try:
+                await service_stream.aclose()
+            except Exception:  # noqa: BLE001
+                pass
 
     return StreamingResponse(
         event_stream(),

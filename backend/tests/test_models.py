@@ -34,6 +34,36 @@ async def test_models_returns_four_logical_models_and_availability():
         assert "display_name" in m
         assert "supports_reasoning" in m
         assert "available" in m
+    reasoning_by_id = {m["id"]: m["supports_reasoning"] for m in models}
+    assert reasoning_by_id["flash"] is True
+    assert reasoning_by_id["v4-pro"] is True
+    assert reasoning_by_id["deepseek-reasoner"] is True
+    assert reasoning_by_id["deepseek-chat"] is False
+
+
+async def test_flash_accepts_deep_thinking():
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        token = await _register_and_login(client, "flash_reason", "flash_reason@example.com")
+        created = await client.post("/api/conversations", json={}, headers=_auth(token))
+        conv_id = created.json()["id"]
+        resp = await client.post(
+            f"/api/conversations/{conv_id}/messages/stream",
+            json={
+                "content": "你好",
+                "model_id": "flash",
+                "deep_thinking": True,
+                "web_search": False,
+            },
+            headers=_auth(token),
+        )
+        body = "".join([chunk async for chunk in resp.aiter_text()])
+
+    # Flash 支持深度思考，能力校验不应返回 422；测试环境无密钥时止于 MODEL_NOT_CONFIGURED
+    assert resp.status_code == 200
+    assert "REASONING_NOT_SUPPORTED" not in body
+    assert '"code": "MODEL_NOT_CONFIGURED"' in body
 
 
 async def test_reasoning_rejected_for_unsupported_model():

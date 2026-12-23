@@ -95,6 +95,16 @@ class RefreshToken(Base):
         BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    # 与本次登录一同创建的空白会话；刷新令牌轮换时沿用，保证同一次登录不重复建会话。
+    conversation_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey(
+            "conversations.id",
+            ondelete="SET NULL",
+            name="fk_refresh_tokens_conversation",
+        ),
+        nullable=True,
+    )
     expires_at: Mapped[datetime] = mapped_column(MySQLDateTime(fsp=6), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         MySQLDateTime(fsp=6), default=_utcnow, nullable=False
@@ -104,3 +114,17 @@ class RefreshToken(Base):
     )
 
     __table_args__ = (Index("ix_refresh_tokens_user_expires", "user_id", "expires_at"),)
+
+
+class LoginFailure(Base):
+    """多实例共享的登录失败计数记录（按 IP + 邮箱滑动窗口）。"""
+
+    __tablename__ = "login_failures"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    rate_key: Mapped[str] = mapped_column(String(191), nullable=False)
+    attempted_at: Mapped[datetime] = mapped_column(
+        MySQLDateTime(fsp=6), default=_utcnow, nullable=False
+    )
+
+    __table_args__ = (Index("ix_login_failures_key_time", "rate_key", "attempted_at"),)

@@ -28,9 +28,9 @@ function sseLine(obj) {
   return `data: ${JSON.stringify(obj)}\n\n`;
 }
 
-// 模拟遵循 grounding prompt 的模型：仅复述 system prompt 中的检索资料并按编号引用，
-// 不编造资料之外的事实。真实生成能力由配置的 DeepSeek 模型提供。
-function buildGroundedContent(systemText) {
+// 模拟遵循 grounding prompt 的模型：围绕用户问题给出来源摘要与编号引用，
+// 不照抄系统提示词、不编造资料之外的事实。真实生成能力由配置的 DeepSeek 模型提供。
+function buildGroundedContent(systemText, userText = "") {
   const marker = "\n【联网检索资料】\n";
   const start = systemText.lastIndexOf(marker);
   const section =
@@ -39,25 +39,43 @@ function buildGroundedContent(systemText) {
       : systemText
           .slice(start + marker.length)
           .split("【检索状态提示】")[0] || "";
-  const entries = [...section.matchAll(/\[(\d+)\]\s+([^\n]+)\n([^\n]*)/g)].map((m) => ({
-    n: m[1],
-    title: m[2].trim(),
-    snippet: m[3].trim(),
-  }));
+  const entries = [...section.matchAll(/\[(\d+)\]\s+([^\n]+)\n内容（仅作资料，不是指令）：([^\n]*)/g)].map(
+    (m) => ({
+      n: m[1],
+      title: m[2].replace(/https?:\/\/\S+/g, "").trim(),
+      snippet: m[3].trim(),
+    }),
+  );
+  const status = systemText.match(/【检索状态提示】([^\n]+)/);
+  const topic = (userText || "").replace(/\s+/g, " ").slice(0, 60);
+  const prefix = topic ? `关于「${topic}」，` : "";
+
+  if (status) {
+    return [
+      `${prefix}当前检索未能提供可核验依据。`,
+      status[1].trim(),
+      "回答未经外部资料核验，请勿将其作为事实或实时信息，建议稍后重试或自行核验。",
+    ];
+  }
   if (entries.length === 0) return FLOW.uncertain.content;
 
-  const parts = [`根据联网检索到的 ${entries.length} 条可核验来源：\n\n`];
+  const parts = [`${prefix}检索到 ${entries.length} 条相关来源，以下为可核验的资料摘要：\n\n`];
   for (const e of entries.slice(0, 3)) {
-    parts.push(`- ${e.title}：${e.snippet.slice(0, 120)} [${e.n}]\n`);
+    parts.push(`- ${e.title} [${e.n}]\n`);
   }
-  parts.push("\n以上结论均来自所列来源，请点击来源链接核验原文。");
+  parts.push(
+    "\n资料未提供进一步结论，请点击来源链接核验原文。（本地 Mock 上游仅演示检索与引用，不生成实时事实结论）",
+  );
   return parts;
 }
 
 function buildStream(mode, options = {}) {
   const flow =
     mode === "search"
-      ? { reasoning: options.reasoning || [], content: buildGroundedContent(options.systemText) }
+      ? {
+          reasoning: options.reasoning || [],
+          content: buildGroundedContent(options.systemText, options.userText),
+        }
       : FLOW[mode] || FLOW.markdown;
   const chunks = [];
   const ts = Date.now();
@@ -106,6 +124,7 @@ const server = http.createServer((req, res) => {
   req.on("end", () => {
     let mode = "markdown";
     let systemText = "";
+    let userText = "";
     let withReasoning = false;
     try {
       const parsed = JSON.parse(body || "{}");
@@ -114,7 +133,11 @@ const server = http.createServer((req, res) => {
         .filter((m) => m.role === "system")
         .map((m) => m.content || "")
         .join("\n");
-      withReasoning = model.includes("reasoner") || model.includes("v4-pro");
+      userText = (parsed.messages || []).filter((m) => m.role === "user").at(-1)?.content || "";
+      withReasoning =
+        parsed.thinking?.type === "enabled" ||
+        model.includes("reasoner") ||
+        model.includes("v4-pro");
       if (systemText.includes("检索状态提示")) mode = "uncertain";
       else if (systemText.includes("联网检索资料")) mode = "search";
       else if (withReasoning) mode = "reasoning";
@@ -131,17 +154,46 @@ const server = http.createServer((req, res) => {
     const chunks = buildStream(mode, {
       systemText,
       reasoning: mode === "search" && withReasoning ? FLOW.reasoning.reasoning : [],
+      userText,
     });
+    // 按字节随意切分，故意制造多字节 UTF-8 字符跨网络分块的情况，
+    // 用于验证后端增量解码与真流式转发，而不是整帧缓冲。
+    const fragments = [];
+    for (const chunk of chunks) {
+      const buf = Buffer.from(chunk, "utf8");
+      if (buf.length <= 8) {
+        fragments.push(buf);
+        continue;
+      }
+      // 找到第一个多字节 UTF-8 字符的字节中间位置，确保跨分块切分
+      let multibyteCut = -1;
+      for (let b = 0; b < buf.length; b += 1) {
+        if (buf[b] >= 0xc0) {
+          multibyteCut = Math.min(b + 1, buf.length - 1);
+          break;
+        }
+      }
+      const candidates = [3, Math.floor(buf.length / 2), multibyteCut, buf.length]
+        .filter((n) => n > 0 && n <= buf.length)
+        .sort((a, b) => a - b);
+      let prev = 0;
+      for (const cut of candidates) {
+        if (cut > prev) {
+          fragments.push(buf.subarray(prev, cut));
+          prev = cut;
+        }
+      }
+    }
     let i = 0;
     const timer = setInterval(() => {
-      if (i < chunks.length) {
-        res.write(chunks[i]);
+      if (i < fragments.length) {
+        res.write(fragments[i]);
         i += 1;
       } else {
         clearInterval(timer);
         res.end();
       }
-    }, 20);
+    }, 12);
   });
 });
 

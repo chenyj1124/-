@@ -4,19 +4,26 @@ import MarkdownContent from "./MarkdownContent";
 
 interface MessageListProps {
   messages: Message[];
+  onRetry?: () => void;
 }
 
-export default function MessageList({ messages }: MessageListProps) {
+export default function MessageList({ messages, onRetry }: MessageListProps) {
   return (
     <div className="message-list">
       {messages.map((message) => (
-        <MessageItem key={message.id} message={message} />
+        <MessageItem key={message.id} message={message} onRetry={onRetry} />
       ))}
     </div>
   );
 }
 
-function MessageItem({ message }: { message: Message }) {
+function MessageItem({
+  message,
+  onRetry,
+}: {
+  message: Message;
+  onRetry?: () => void;
+}) {
   const [reasoningOpen, setReasoningOpen] = useState(false);
 
   if (message.role === "user") {
@@ -87,7 +94,14 @@ function MessageItem({ message }: { message: Message }) {
         <div className="message-status">已停止生成</div>
       )}
       {message.status === "failed" && (
-        <div className="message-status error">生成失败{message.error_code ? `（${message.error_code}）` : ""}</div>
+        <div className="message-status error" role="alert">
+          生成失败{message.error_code ? `（${message.error_code}）` : ""}
+          {onRetry && (
+            <button className="retry-button" onClick={onRetry}>
+              重试
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

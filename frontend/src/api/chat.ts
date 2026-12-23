@@ -1,5 +1,9 @@
 import type { ChatRequest, ChatStreamEvent } from "../types";
-import { getAccessToken } from "./client";
+import {
+  getAccessToken,
+  parseError,
+  refreshAccessToken,
+} from "./client";
 
 /**
  * 增量 SSE 解析器：接受任意字节/文本分块，按空行分帧，解析 event/data。
@@ -77,22 +81,28 @@ export async function streamChat(
   body: ChatRequest,
   options: StreamChatOptions,
 ): Promise<string> {
-  const response = await fetch(
-    `/api/conversations/${conversationId}/messages/stream`,
-    {
+  const open = (token: string | null) =>
+    fetch(`/api/conversations/${conversationId}/messages/stream`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${getAccessToken() ?? ""}`,
+        Authorization: `Bearer ${token ?? ""}`,
       },
       body: JSON.stringify(body),
       credentials: "include",
       signal: options.signal,
-    },
-  );
+    });
+
+  let response = await open(getAccessToken());
+  if (response.status === 401 && !options.signal?.aborted) {
+    const newToken = await refreshAccessToken();
+    if (newToken) {
+      response = await open(newToken);
+    }
+  }
 
   if (!response.ok || !response.body) {
-    throw new Error(`请求失败 (${response.status})`);
+    throw await parseError(response);
   }
 
   const reader = response.body.getReader();
