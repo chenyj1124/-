@@ -155,3 +155,70 @@ class _FakeClient:
 
     async def get(self, *args, **kwargs):
         return await self._handler(*args, **kwargs)
+
+
+def test_normalize_search_query_removes_filler_and_time_words():
+    from app.services.search.web import normalize_search_query
+
+    assert normalize_search_query("今天保定的天气怎么样") == "保定天气"
+    assert normalize_search_query("请问 DeepSeek 定价 是多少？") == "DeepSeek 定价"
+    assert normalize_search_query("今天有什么新闻") == "新闻"
+    assert normalize_search_query("今天") == "今天"
+
+
+def test_filter_relevant_sources_drops_unrelated_results():
+    from app.services.search.web import filter_relevant_sources
+
+    sources = [
+        SearchSource("日历网", "https://www.rili.com.cn/", "日历查询"),
+        SearchSource("今天（1995年歌曲）", "https://baike.baidu.com/item/today", "刘德华演唱"),
+        SearchSource("保定天气预报", "https://www.weather.com.cn/weather/101090201.shtml", "保定今日天气"),
+        SearchSource("历史上的今天", "https://lishi.yyxw.com/dates", "历史事件"),
+    ]
+    kept = filter_relevant_sources(sources, "今天保定的天气怎么样")
+    assert [s.title for s in kept] == ["保定天气预报"]
+
+
+@pytest.mark.asyncio
+async def test_bing_provider_uses_keyword_query_and_filters_irrelevant_results(monkeypatch):
+    import httpx
+
+    from app.services.search import web
+
+    queries = []
+
+    async def fake_request(*args, **kwargs):
+        queries.append(kwargs["params"]["q"])
+        if kwargs["params"]["q"] == "保定天气":
+            return httpx.Response(
+                200,
+                text="""
+                <li class="b_algo"><h2><a href="https://www.rili.com.cn/">日历网</a></h2>
+                <p>今天是什么日子</p></li>
+                <li class="b_algo"><h2><a href="https://www.weather.com.cn/weather/101090201.shtml">保定天气预报</a></h2>
+                <p>保定今日天气，中央气象台天气信息。</p></li>
+                """,
+            )
+        return httpx.Response(200, text="<html><body>没有结果</body></html>")
+
+    class _AsyncClient:
+        def __init__(self, handler):
+            self._handler = handler
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, *args, **kwargs):
+            return await self._handler(*args, **kwargs)
+
+    monkeypatch.setattr(web.httpx, "AsyncClient", lambda *a, **kw: _AsyncClient(fake_request))
+    provider = BingHtmlProvider(timeout_seconds=1)
+    result = await provider.search("今天保定的天气怎么样")
+
+    assert "保定天气" in queries
+    assert result.query == "今天保定的天气怎么样"
+    assert [s.title for s in result.sources] == ["保定天气预报"]
+    assert result.empty is False

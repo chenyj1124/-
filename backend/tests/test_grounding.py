@@ -222,3 +222,10 @@ def test_grounding_prompt_truncates_and_escapes_untrusted_fields():
     assert "‹script›" in prompt
     assert "长" * 501 not in prompt
     assert "a" * 501 not in prompt
+
+
+def test_grounding_prompt_requires_answering_question_not_copying_sources():
+    prompt = build_grounding_prompt("今天保定的天气怎么样", [], "ok", "")
+    assert "必须直接回应用户提出的问题" in prompt
+    assert "不得整段照抄资料列表" in prompt
+    assert "资料未提供具体数据/结论" in prompt
