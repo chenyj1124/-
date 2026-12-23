@@ -1,7 +1,0 @@
-pyproject.toml
-deepseek_chat_backend.egg-info/PKG-INFO
-deepseek_chat_backend.egg-info/SOURCES.txt
-deepseek_chat_backend.egg-info/dependency_links.txt
-deepseek_chat_backend.egg-info/requires.txt
-deepseek_chat_backend.egg-info/top_level.txt
-tests/test_security.py
