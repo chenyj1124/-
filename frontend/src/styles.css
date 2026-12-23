@@ -297,7 +297,19 @@ select:focus-visible {
 }
 
 .conversation.active {
+  position: relative;
   background: var(--surface-raised);
+}
+
+.conversation.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
 }
 
 .conversation-title {
@@ -370,10 +382,38 @@ select:focus-visible {
 }
 
 .chat-main {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* 欢迎页顶部氛围光，营造参考图的柔和纵深 */
+.chat-main::before {
+  content: "";
+  position: absolute;
+  top: -160px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(900px, 100%);
+  height: 420px;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(91, 115, 168, 0.11) 0%,
+    rgba(91, 115, 168, 0.04) 42%,
+    transparent 72%
+  );
+  pointer-events: none;
+  z-index: 0;
+}
+
+.chat-header,
+.chat-body,
+.composer,
+.error-banner {
+  position: relative;
+  z-index: 1;
 }
 
 .chat-header {
@@ -472,6 +512,17 @@ select:focus-visible {
 }
 
 /* 欢迎页（参考图视觉） */
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .welcome-hero {
   margin: 40px auto 0;
   display: flex;
@@ -480,6 +531,23 @@ select:focus-visible {
   gap: 26px;
   width: 100%;
   max-width: 780px;
+  animation: rise-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.composer-card {
+  animation: rise-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.08s both;
+}
+
+.message {
+  animation: rise-in 0.35s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-hero,
+  .composer-card,
+  .message {
+    animation: none;
+  }
 }
 
 .welcome-brand {
@@ -857,6 +925,7 @@ select:focus-visible {
   line-height: 1.6;
   resize: none;
   outline: none;
+  overflow-y: auto;
 }
 
 .composer-input::placeholder {
@@ -990,8 +1059,10 @@ select:focus-visible {
 }
 
 .send-button:disabled {
-  opacity: 0.5;
+  background: #46577b;
+  color: #c3cfe6;
   cursor: not-allowed;
+  transform: none;
 }
 
 .send-button.stop {

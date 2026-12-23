@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowUpIcon,
   GlobeIcon,
@@ -39,6 +39,15 @@ export default function Composer({
   onStop,
 }: ComposerProps) {
   const [value, setValue] = useState("");
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // 输入内容增多时输入框平滑增高，超出上限后内部滚动，避免卡片无限拉伸。
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+  }, [value]);
 
   function handleSend() {
     const content = value.trim();
@@ -53,6 +62,7 @@ export default function Composer({
     <div className="composer">
       <div className="composer-card">
         <textarea
+          ref={textareaRef}
           className="composer-input"
           value={value}
           placeholder="输入消息…（Enter 发送，Shift+Enter 换行）"

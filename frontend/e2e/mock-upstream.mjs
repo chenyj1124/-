@@ -126,6 +126,9 @@ const server = http.createServer((req, res) => {
     let systemText = "";
     let userText = "";
     let withReasoning = false;
+    // 「停止生成」用例需要稳定的可点击窗口：放慢该 prompt 的分块节奏，
+    // 避免 localhost 上流在几十毫秒内结束导致 E2E 竞态失败。
+    let slow = false;
     try {
       const parsed = JSON.parse(body || "{}");
       const model = parsed.model || "";
@@ -134,6 +137,7 @@ const server = http.createServer((req, res) => {
         .map((m) => m.content || "")
         .join("\n");
       userText = (parsed.messages || []).filter((m) => m.role === "user").at(-1)?.content || "";
+      slow = userText.includes("触发一次生成");
       withReasoning =
         parsed.thinking?.type === "enabled" ||
         model.includes("reasoner") ||
@@ -193,7 +197,7 @@ const server = http.createServer((req, res) => {
         clearInterval(timer);
         res.end();
       }
-    }, 12);
+    }, slow ? 150 : 12);
   });
 });
 
