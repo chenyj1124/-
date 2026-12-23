@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.core.config import get_settings
-from app.core.rate_limit import login_limiter
+from app.core.rate_limit import get_login_limiter
 from app.core.security import (
     create_access_token,
     generate_refresh_token,
@@ -64,7 +64,8 @@ async def login(
     settings = get_settings()
     client_ip = request.client.host if request.client else "unknown"
     limiter_key = f"{client_ip}:{body.email.lower()}"
-    retry_after = login_limiter.retry_after(
+    limiter = get_login_limiter()
+    retry_after = await limiter.retry_after(
         limiter_key,
         settings.login_max_attempts,
         settings.login_window_seconds,
@@ -84,9 +85,9 @@ async def login(
     )
     user = result.scalar_one_or_none()
     if user is None or not verify_password(body.password, user.password_hash):
-        login_limiter.record_failure(limiter_key, settings.login_window_seconds)
+        await limiter.record_failure(limiter_key, settings.login_window_seconds)
         raise HTTPException(status_code=401, detail="邮箱或密码错误")
-    login_limiter.reset(limiter_key)
+    await limiter.reset(limiter_key)
 
     # 仅在密码校验成功后，与本次登录的 refresh token 在同一事务内创建空白会话；
     # 登录失败不会走到这里，因此不会产生任何会话。

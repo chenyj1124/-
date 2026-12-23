@@ -114,3 +114,17 @@ class RefreshToken(Base):
     )
 
     __table_args__ = (Index("ix_refresh_tokens_user_expires", "user_id", "expires_at"),)
+
+
+class LoginFailure(Base):
+    """多实例共享的登录失败计数记录（按 IP + 邮箱滑动窗口）。"""
+
+    __tablename__ = "login_failures"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    rate_key: Mapped[str] = mapped_column(String(191), nullable=False)
+    attempted_at: Mapped[datetime] = mapped_column(
+        MySQLDateTime(fsp=6), default=_utcnow, nullable=False
+    )
+
+    __table_args__ = (Index("ix_login_failures_key_time", "rate_key", "attempted_at"),)
