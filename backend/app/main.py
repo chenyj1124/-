@@ -4,7 +4,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes.auth import router as auth_router
+from app.api.routes.chat import router as chat_router
 from app.api.routes.conversations import router as conversations_router
+from app.api.routes.models import router as models_router
 from app.core.config import get_settings
 
 settings = get_settings()
@@ -12,6 +14,8 @@ app = FastAPI(title=settings.app_name)
 
 app.include_router(auth_router)
 app.include_router(conversations_router)
+app.include_router(models_router)
+app.include_router(chat_router)
 
 app.add_middleware(
     CORSMiddleware,
